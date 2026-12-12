@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import { mkdtemp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Writable } from 'node:stream';
-import { once } from 'node:events';
+import { PassThrough, Readable, Writable } from 'node:stream';
+import { EventEmitter, once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { createSystemAudio, verifiedHelper } from '../system-audio.js';
 import { createRecordingStore } from '../storage.js';
-import { pcmWaveHeader } from '../pcm.js';
+import { pcmWaveHeader, PCM_BYTES_PER_SECOND, SYSTEM_AUDIO_SECONDS } from '../pcm.js';
 import pkg from '../package.json' with { type: 'json' };
 
 async function fixture(t) {
@@ -68,6 +68,49 @@ test('disconnect closes native input and preserves an interrupted archive', asyn
   const stopped = await capture.stop(session.id);
   assert.equal(stopped.code, 'disconnected');
   assert.equal((await recordings.get(session.recordingId)).status, 'interrupted');
+});
+
+test('crossing the system PCM limit retains exactly the last complete sample', { timeout: 5000 }, async (t) => {
+  const cap = SYSTEM_AUDIO_SECONDS * PCM_BYTES_PER_SECOND;
+  const attached = Promise.withResolvers();
+  const child = new EventEmitter();
+  child.stdin = new PassThrough();
+  child.stderr = new PassThrough();
+  child.stdout = Readable.from((async function* () {
+    yield Buffer.alloc(2);
+    await attached.promise;
+    const block = Buffer.alloc(1024 * 1024);
+    let remaining = cap - 3;
+    while (remaining > 0) {
+      const size = Math.min(block.length, remaining);
+      yield block.subarray(0, size);
+      remaining -= size;
+    }
+    yield Buffer.from([0x7f, 0xaa, 0xbb]);
+    child.emit('close', 0);
+  })());
+  let archived = 0, streamed = 0, lastByte;
+  const record = { id: 'test' };
+  const capture = createSystemAudio({
+    recordings: {
+      save: async () => record, get: async () => record,
+      async appendChunk(_id, _sequence, bytes) { archived += bytes.length; lastByte = bytes.at(-1); },
+    },
+    getHelper: async () => 'synthetic', launch: () => child,
+  });
+  t.after(() => capture.dispose());
+  const session = await capture.start({ confirmed: true });
+  const response = new Writable({ write(bytes, _, done) { streamed += bytes.length; done(); } });
+  response.writeHead = () => {};
+  const finished = once(response, 'finish');
+  capture.stream(session.id, response);
+  attached.resolve();
+  await finished;
+  assert.equal(archived, cap);
+  assert.equal(streamed, cap);
+  assert.equal(lastByte, 0x7f);
+  assert.equal(capture.snapshot(session.id).code, 'limit');
+  assert.equal(capture.snapshot(session.id).seconds, SYSTEM_AUDIO_SECONDS);
 });
 test('native verification rejects missing, changed, unexpected or linked components', async (t) => {
   const { root } = await fixture(t);

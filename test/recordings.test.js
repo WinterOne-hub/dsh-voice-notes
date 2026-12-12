@@ -195,7 +195,7 @@ test('failed segment can be retried and concurrent derived updates preserve the 
 async function bootClient(t, call, preferences = {}, runtime = {}) {
   const rawSource = await readFile(new URL('../client.js', import.meta.url), 'utf8');
   const source = rawSource.replace(/^    return \{\r?\n      inject: \['slots',/m, (registration) =>
-    '    globalThis.voice = { store, engine, begin, finish, retryArchive, finalizeSegment, ingestSamples, sendPartial, handleDictationShortcut, mountRecordingIndicator, mountDesktopCaptions, segmentAtTime, importAudio, importedMime, openTranscriptDraft, readTranscriptSelection, CheckGauge, MeetingCheck, MeetingInterpretation, UpdateControl, translate };\n' + registration);
+    '    globalThis.voice = { store, engine, begin, finish, retryArchive, finalizeSegment, ingestSamples, sendPartial, handleDictationShortcut, mountRecordingIndicator, mountDesktopCaptions, segmentAtTime, importAudio, cancelImport, resumeImport, importedMime, openTranscriptDraft, readTranscriptSelection, CheckGauge, MeetingCheck, MeetingInterpretation, UpdateControl, HistoryItem, ReportBody, resolveReportLanguage, translate };\n' + registration);
   assert.ok(source !== rawSource, 'The test harness must expose the client factory helpers');
   const methods = { connect() {}, disconnect() {} };
   const stream = { getTracks: () => [] };
@@ -273,12 +273,12 @@ function waitFor(store, predicate) {
   });
 }
 
-test('desktop captions keep the last finalized sentence visible after stopping', { timeout: 7000 }, async (t) => {
+test('desktop captions preserve queued sentences and give the final sentence reading time', { timeout: 17000 }, async (t) => {
   const { call } = await fixture(t);
   const opened = Promise.withResolvers();
   const closed = Promise.withResolvers();
   const replies = [];
-  const displayed = Array.from({ length: 4 }, () => Promise.withResolvers());
+  const displayed = Array.from({ length: 9 }, () => Promise.withResolvers());
   const { store, mountDesktopCaptions } = await bootClient(t, call, {}, {
     fetch(path, options) {
       assert.equal(path, API + '/desktop-captions');
@@ -312,10 +312,10 @@ test('desktop captions keep the last finalized sentence visible after stopping',
   store.set({ phase: 'finishing' });
   store.set({ captionOriginal: { text: '积压一。积压二。积压三。积压四。积压五。录音末段', paused: true, segment: 2 } });
   store.set({ phase: 'result' });
-  await displayed[3].promise;
-  assert.equal(replies[3].text, '录音末段');
+  await displayed[8].promise;
+  assert.deepEqual(replies.slice(3).map(({ text }) => text), ['积压一。', '积压二。', '积压三。', '积压四。', '积压五。', '录音末段']);
   await closed.promise;
-  assert.ok(performance.now() - replies[3].at >= 1100);
+  assert.ok(performance.now() - replies[8].at >= 1100);
   assert.equal(store.get().captionError, '');
 });
 
@@ -341,6 +341,31 @@ test('desktop captions in translation mode fall back to the current segment when
   await first.promise;
   store.set({ captionOriginal: { text: '后面一句。', paused: true, segment: 1 } });
   assert.equal(await next.promise, '后面一句。');
+});
+
+test('rapid caption segments keep their order while individual translations are pending', { timeout: 7500 }, async (t) => {
+  const captions = [];
+  const displayed = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const { store, mountDesktopCaptions } = await bootClient(t, undefined, {}, {
+    fetch(_path, options) {
+      if (options.method === 'POST') return { ok: true, body: new ReadableStream({
+        start(stream) { options.signal.addEventListener('abort', () => stream.close()); },
+      }) };
+      captions.push(JSON.parse(options.body).text);
+      displayed[captions.length - 1]?.resolve();
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  });
+  t.after(mountDesktopCaptions());
+  store.set({ phase: 'recording', captionMode: 'translation', translate: true, targetLanguage: 'en' });
+  for (const [segment, text] of ['第一句。', '第二句。', '第三句。'].entries()) {
+    store.set({ captionOriginal: { segment, text, paused: true } });
+  }
+  store.set({ captionTranslation: { segment: 1, text: 'Second sentence.', target: 'en', paused: true } });
+  await displayed[0].promise;
+  store.set({ captionTranslation: { segment: 0, text: 'Late translation.', target: 'en', paused: true } });
+  await displayed[2].promise;
+  assert.deepEqual(captions, ['第一句。', 'Second sentence.', '第三句。']);
 });
 
 test('manual update check visibly confirms the installed version when current', async (t) => {
@@ -814,6 +839,52 @@ test('file import persists audio and timestamps and re-transcription keeps the e
   assert.deepEqual(state.speechCalls, ['en', 'en', 'zh', 'zh']);
   assert.equal(state.modelCalls, 0);
   assert.equal(store.get().importError, '');
+});
+
+test('cancelled imports resume in place after restart, including an interrupted last checkpoint', async (t) => {
+  const { call, registerHost, state } = await fixture(t);
+  let first;
+  first = await bootClient(t, async (path, method, body) => {
+    const result = await call(path, method, body);
+    if (path.endsWith('/segments/0/retry?live=1')) first.cancelImport();
+    return result;
+  });
+  const audio = new Blob(['original']);
+  await first.importAudio(() => audio, { mimeType: 'audio/wav', source: 'import', language: 'en' });
+  const { data: { recordings } } = await call(API + '/recordings?limit=10');
+  assert.equal(recordings.length, 1);
+  const [paused] = recordings;
+  assert.equal(paused.status, 'interrupted');
+  assert.equal(paused.importProgress.next, 0);
+  assert.equal(paused.importProgress.expectedBytes, paused.size);
+  assert.equal(paused.segmentCount, 1);
+  await registerHost();
+  const second = await bootClient(t, call, {}, { fetch: async (path) => {
+    if (path === paused.audioUrl) return new Response((await call(path)).data);
+  } });
+  assert.equal(await second.resumeImport(paused), paused.id);
+  const { data: { recording } } = await call(API + '/recordings/' + paused.id);
+  assert.equal(recording.status, 'complete');
+  assert.equal(recording.importProgress.next, 2);
+  assert.equal(recording.pendingCount, 0);
+  assert.deepEqual(recording.segments.map((part) => part.sequence), [0, 1]);
+  assert.deepEqual(state.speechCalls, ['en', 'en']);
+  assert.equal((await call(API + '/recordings?limit=10')).data.total, 1);
+});
+
+test('an incomplete imported source stays unavailable and cannot be marked complete', async (t) => {
+  const { call } = await fixture(t);
+  const input = { mimeType: 'audio/wav', source: 'import', importProgress: { total: 2, expectedBytes: 8 } };
+  const { data: { recording } } = await call(API + '/recordings/live', 'POST', input);
+  const path = API + '/recordings/' + recording.id;
+  assert.equal((await call(path + '/chunks/0?duration=1', 'PUT', Buffer.from('part'))).status, 200);
+  assert.equal((await call(path)).data.recording.audioUrl, null);
+  assert.equal((await call(path + '/audio')).status, 409);
+  assert.equal((await call(path + '/import-progress', 'PUT', { sequence: 0, skipped: true })).status, 409);
+  assert.equal((await call(path, 'PATCH', { status: 'complete' })).status, 409);
+  assert.equal((await call(path + '/chunks/1?duration=2', 'PUT', Buffer.from('tail!'))).status, 409);
+  await call(path, 'PATCH', { status: 'interrupted' });
+  assert.equal((await call(path)).data.recording.status, 'interrupted');
 });
 
 test('lecture uses longer pauses and keeps the snapshot and report template from the start of recording', async (t) => {
@@ -1344,17 +1415,22 @@ test('interpretation cancellation and competing replacements preserve the last s
   assert.equal((await call(path)).data.report.id, current.id);
 });
 
-async function checkComputerAudio(t, deviceChanged, empty = false) {
+async function checkComputerAudio(t, { code = null, manual = !code, readFailure = false } = {}) {
   const { call, dataRoot, state } = await fixture(t);
+  const empty = code === 'noSamples';
   const archive = createRecordingStore(join(dataRoot, 'recordings'));
   const pcm = Buffer.alloc(32000);
   for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(4096, i);
-  let controller, id, confirmations = 0;
+  let controller, id, confirmations = 0, meetingStarts = 0;
   const json = (data) => ({ ok: true, status: 200, json: async () => ({ ok: true, ...data }) });
   const { store, begin, finish, engine } = await bootClient(t, call, {}, {
     forbidMicrophone: true,
     confirm: () => { confirmations++; return true; },
     async fetch(path, options) {
+      if (path === `${API}/meeting-models`) {
+        meetingStarts++;
+        return json({ supported: false });
+      }
       if (!path.startsWith(`${API}/system-audio`)) return;
       if (path.endsWith('/system-audio') && options.method === 'GET') return json({ ready: true });
       if (options.method === 'POST') {
@@ -1370,28 +1446,34 @@ async function checkComputerAudio(t, deviceChanged, empty = false) {
           if (!empty) { value.enqueue(pcm.subarray(0, 3)); value.enqueue(pcm.subarray(3)); }
         },
       }) };
-      if (options.method === 'DELETE' && !deviceChanged && !empty) controller.close();
-      return json({ active: false, code: empty ? 'noSamples' : deviceChanged ? 'deviceChanged' : null });
+      if (options.method === 'DELETE' && manual) controller.close();
+      return json({ active: false, code, seconds: empty ? 0 : 1 });
     },
   });
   assert.equal(store.get().captureSource, 'microphone');
-  store.set({ captureSource: 'system' });
+  store.set({ captureSource: 'system', recordingScene: code === 'limit' ? 'meeting' : 'auto' });
   await begin(null, null, false, 'studio');
   const expectedSamples = empty ? 0 : 16000;
   while (!controller || engine.pcmSamples < expectedSamples) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(engine.pcmSamples, expectedSamples); assert.equal(engine.capture.recorder, undefined);
-  if (empty || deviceChanged) {
-    controller.close();
+  if (!manual) {
+    if (readFailure) controller.error(new Error('Stream failed'));
+    else controller.close();
     await waitFor(store, (s) => s.phase === 'result');
-    assert.match(store.get().captureWarning, empty ? /未收到电脑声音/ : /输出设备已变化/);
   } else {
     await finish('stop');
-    assert.equal(store.get().captureWarning, '');
   }
+  if (empty) assert.match(store.get().captureWarning, /未收到电脑声音/);
+  else if (code === 'deviceChanged') assert.match(store.get().captureWarning, /输出设备已变化/);
+  else if (readFailure) assert.match(store.get().captureWarning, /电脑声音录制失败/);
+  else if (code === 'limit') assert.match(store.get().captureWarning, /60 分钟/);
+  else assert.equal(store.get().captureWarning, '');
   assert.equal(confirmations, 1);
   assert.equal(store.get().phase, 'result');
   const recording = await archive.get(id);
-  assert.equal(recording.status, empty || deviceChanged ? 'interrupted' : 'complete');
+  assert.equal(recording.status, readFailure || (code && code !== 'limit') ? 'interrupted' : 'complete');
+  assert.equal(meetingStarts, Number(code === 'limit' && !readFailure));
+  if (code === 'limit' && !readFailure) assert.equal(recording.duration, 1);
   assert.equal(recording.text, empty ? '' : 'Raw model output');
   if (empty) {
     assert.equal(store.get().archiveStage, 'empty');
@@ -1401,11 +1483,17 @@ async function checkComputerAudio(t, deviceChanged, empty = false) {
 }
 
 test('computer audio streams odd byte boundaries without opening a microphone', { timeout: 4000 },
-  (t) => checkComputerAudio(t, false));
+  (t) => checkComputerAudio(t));
 test('computer audio device changes stop capture and preserve audio and transcription', { timeout: 4000 },
-  (t) => checkComputerAudio(t, true));
+  (t) => checkComputerAudio(t, { code: 'deviceChanged' }));
 test('computer audio with no samples reports an empty recording', { timeout: 4000 },
-  (t) => checkComputerAudio(t, false, true));
+  (t) => checkComputerAudio(t, { code: 'noSamples' }));
+test('the computer audio limit completes recording and starts speaker analysis', { timeout: 4000 },
+  (t) => checkComputerAudio(t, { code: 'limit' }));
+test('manual stop racing the computer audio limit also completes recording', { timeout: 4000 },
+  (t) => checkComputerAudio(t, { code: 'limit', manual: true }));
+test('a failed PCM stream at the limit still marks the recording interrupted', { timeout: 4000 },
+  (t) => checkComputerAudio(t, { code: 'limit', readFailure: true }));
 
 test('computer audio session URLs reach the plugin under Harness prefix matching', async (t) => {
   const { call } = await fixture(t);
@@ -1527,4 +1615,128 @@ test('reports become stale after correction and stale work cannot overwrite them
   assert.equal(updated.reportStale, false);
   assert.equal(updated.reportKind, 'learning');
   assert.equal((await call(path, 'PATCH', { correction: 'Tuesday' })).data.recording.reportStale, true);
+});
+
+test('history search returns the matching source and context beyond the preview', async (t) => {
+  const { call, dataRoot } = await fixture(t);
+  const store = createRecordingStore(join(dataRoot, 'recordings'));
+  const item = await store.save({ title: 'Synthetic class', text: 'Earlier material. '.repeat(60) + 'Deep-ocean topic',
+    report: 'Report-only detail: seawater salinity', translation: '译文里有浮游生物。' });
+  await store.update(item.id, { correction: '校对稿中的海水温度。' });
+  for (const [q, source] of [['salinity', 'report'], ['浮游生物', 'translation'], ['海水温度', 'transcript'], ['Deep-ocean', 'original']]) {
+    const result = await call(`${API}/recordings?limit=25&q=${encodeURIComponent(q)}`);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.total, 1);
+    const match = result.data.recordings[0].searchMatch;
+    assert.equal(match.source, source);
+    assert.ok(match.snippet.includes(q));
+    assert.ok(match.snippet.length <= q.length + 162);
+    assert.equal((await store.get(item.id)).searchMatch, undefined);
+  }
+});
+
+test('automatic report language follows explicit input and lets the model identify unknown languages', async (t) => {
+  const { call, state, model } = await fixture(t);
+  const { resolveReportLanguage } = await bootClient(t, call);
+  assert.equal(resolveReportLanguage('auto', 'yue'), 'yue');
+  assert.equal(resolveReportLanguage('auto', 'en'), 'en');
+  assert.equal(resolveReportLanguage('de', 'en'), 'de');
+  assert.equal(resolveReportLanguage('auto', 'auto'), 'auto');
+  state.checkResult = () => '<!-- voice-notes-language: fr -->\n# Notes\nLa réunion commence.';
+  const result = await call(API + '/report', 'POST', { text: 'La réunion commence.', language: 'auto', model });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.languageCode, 'fr');
+  assert.equal(result.data.report, '# Notes\nLa réunion commence.');
+  assert.match(state.lastModelSystem, /predominant transcript language/);
+  state.checkResult = () => '# Notes sans métadonnées';
+  const unlabelled = await call(API + '/report', 'POST', { text: 'Bonjour.', language: 'auto', model });
+  assert.equal(unlabelled.data.languageCode, undefined);
+  assert.equal(unlabelled.data.report, '# Notes sans métadonnées');
+});
+
+test('report playback links accept only timestamps present in the original transcript', async (t) => {
+  const React = { createElement: (type, props, ...children) => ({ type, props, children }) };
+  const { ReportBody } = await bootClient(t, undefined, {}, { React });
+  const played = [];
+  const tree = ReportBody({ text: '# Ocean\n- **Definition [0:28]**\nExample [0:29]\nAnother [1:00:00]\nInvalid [0:99]',
+    timestamps: [28.4, 3600], seek: (seconds) => played.push(seconds) });
+  const buttons = [];
+  function visit(node) {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'button') buttons.push(node);
+    visit(node.children);
+  }
+  visit(tree);
+  assert.deepEqual(buttons.map((button) => button.children[0]), ['[0:28]', '[1:00:00]']);
+  buttons.forEach((button) => button.props.onClick());
+  assert.deepEqual(played, [28.4, 3600]);
+});
+
+test('the history copy action uses the corrected transcript and keeps an explicit original action', async (t) => {
+  const { call } = await fixture(t);
+  const raw = (await call(API + '/recordings', 'POST', { text: 'Name: Jon', title: 'Synthetic naming' })).data.recording;
+  const corrected = (await call(API + '/recordings/' + raw.id, 'PATCH', { correction: 'Name: John' })).data.recording;
+  let firstState = true;
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(value) {
+      const current = firstState ? corrected : value;
+      firstState = false;
+      return [current, () => {}];
+    },
+    useRef: () => ({ current: null }),
+    useEffect() {},
+  };
+  const { HistoryItem } = await bootClient(t, call, {}, { React });
+  const values = [];
+  const tree = HistoryItem({ item: corrected, t: (key) => key, query: '',
+    copy: async (text) => values.push(text), onChanged() {} });
+  const buttons = [];
+  function visit(node) {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'button') buttons.push(node);
+    visit(node.children);
+  }
+  visit(tree);
+  buttons.find((button) => button.children[0] === 'studio.copy').props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  buttons.find((button) => button.children[0] === 'history.copyOriginal').props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(values, ['Name: John', 'Name: Jon']);
+});
+
+test('search result actions open the report independently of transcript expansion', async (t) => {
+  const { call } = await fixture(t);
+  const recording = (await call(API + '/recordings', 'POST', {
+    title: 'Synthetic lecture', text: 'Opening remarks', report: 'Salinity is discussed.',
+  })).data.recording;
+  const item = (await call(API + '/recordings?limit=25&q=salinity')).data.recordings[0];
+  const state = [];
+  let cursor = 0;
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = index === 0 ? recording : initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+    useEffect() {}, useRef: () => ({ current: null }),
+  };
+  const { HistoryItem } = await bootClient(t, call, {}, { React });
+  const render = () => {
+    cursor = 0;
+    return HistoryItem({ item, t: (key) => key, query: 'salinity', onChanged() {} });
+  };
+  function find(node, predicate) {
+    if (Array.isArray(node)) return node.map((child) => find(child, predicate)).find(Boolean);
+    if (!node || typeof node !== 'object') return undefined;
+    return predicate(node) ? node : find(node.children, predicate);
+  }
+  const tree = render();
+  find(tree, (node) => node.type === 'button' && node.children[0] === 'history.match.report').props.onClick();
+  const opened = render();
+  assert.ok(find(opened, (node) => node.type === 'section' && node.props['data-search-source'] === 'report'));
+  assert.equal(find(opened, (node) => node.props?.['data-search-source'] === 'transcript'), undefined);
 });

@@ -104,6 +104,35 @@ export function correctedTranscript(meta) {
   return textOf(meta.segments, true);
 }
 
+/** Return a bounded preview and location for the first archive search match. */
+export function recordingMatch(meta, query) {
+  const term = query.trim().toLowerCase();
+  if (!term) return null;
+  const candidates = [
+    { source: 'title', text: meta.title },
+    ...(meta.meeting?.turns ?? []).map((turn) => ({ source: 'meeting', text: turn.correction ?? turn.text, turnId: turn.id })),
+    ...(meta.meeting?.speakers ?? []).map((speaker) => ({ source: 'speaker', text: speaker.name })),
+    ...(meta.segments ?? []).flatMap((part) => [
+      { source: 'transcript', text: part.correction ?? part.text, sequence: part.sequence },
+      { source: 'original', text: part.text, sequence: part.sequence },
+    ]),
+    { source: 'transcript', text: correctedTranscript(meta) ?? meta.text },
+    { source: 'original', text: meta.text },
+    { source: 'edited', text: meta.editedText },
+    { source: 'translation', text: meta.translation },
+    { source: 'report', text: meta.report },
+  ];
+  for (const { text, ...location } of candidates) {
+    if (typeof text !== 'string') continue;
+    const at = text.toLowerCase().indexOf(term);
+    if (at < 0) continue;
+    const start = Math.max(0, at - 60);
+    const end = Math.min(text.length, at + term.length + 100);
+    return { ...location, snippet: `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}` };
+  }
+  return null;
+}
+
 export function reportSource(meta) {
   const source = meta.meeting
     ? [meta.meeting.speakers, meta.meeting.turns.map((turn) => [
@@ -114,7 +143,7 @@ export function reportSource(meta) {
 }
 
 export function reportPending(meta) {
-  if (recordingStatus(meta) === 'recording') return true;
+  if (meta.importProgress?.next < meta.importProgress?.total || recordingStatus(meta) === 'recording') return true;
   return meta.meeting
     ? meta.meeting.turns.some((turn) => !String(turn.correction ?? turn.text ?? '').trim())
     : Boolean(meta.segments?.some((part) => part.state !== 'ready'));
@@ -323,7 +352,7 @@ export function createRecordingStore(directory) {
   }
 
   async function save({ audio, mimeType, text, translation, duration, language, providerId,
-    title, report, diagnostics, source, reportKind, generatedReportKind, generatedReportLanguage, recordingScene, systemPcm = false, live = false }) {
+    title, report, diagnostics, source, reportKind, generatedReportKind, generatedReportLanguage, recordingScene, importProgress, systemPcm = false, live = false }) {
     await ensure();
     const mime = normalizeMime(mimeType);
     const id = `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
@@ -345,6 +374,16 @@ export function createRecordingStore(directory) {
       title: cleanTitle(title) || defaultTitle(cleanText),
       ...(source === 'import' || source === 'retranscription' || source === 'system' ? { source, customTitle: Boolean(cleanTitle(title)) } : {}),
     };
+    if (importProgress !== undefined) {
+      const { expectedBytes, total, meetingSpeakers } = importProgress ?? {};
+      if (!live || !['import', 'retranscription'].includes(source) ||
+          !Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > 128 * 1024 ** 2 ||
+          !Number.isSafeInteger(total) || total < 1 || total > Math.ceil(7200 / 28) ||
+          (meetingSpeakers !== undefined && (!Number.isInteger(meetingSpeakers) || meetingSpeakers < 0 || meetingSpeakers > 12))) {
+        throw new StorageError(400, '无效的录音导入参数');
+      }
+      meta.importProgress = { expectedBytes, total, next: 0, ...(meetingSpeakers !== undefined ? { meetingSpeakers } : {}) };
+    }
     if (REPORT_KINDS.includes(reportKind)) meta.reportKind = reportKind;
     if (RECORDING_SCENES.includes(recordingScene)) meta.recordingScene = recordingScene;
     if (meta.report) setReportProvenance(meta, { report: meta.report, reportKind, generatedReportKind, generatedReportLanguage });
@@ -400,10 +439,7 @@ export function createRecordingStore(directory) {
           throw error;
         }
         if (meta.segments && !meta.size && !meta.segments.length && recordingStatus(meta) !== 'recording') continue;
-        if (term && ![meta.title, meta.text, correctedTranscript(meta), meta.editedText, meta.translation, meta.report]
-          .some((value) => String(value ?? '').toLowerCase().includes(term)) &&
-          !meta.meeting?.speakers.some((speaker) => speaker.name?.toLowerCase().includes(term)) &&
-          !meta.meeting?.turns.some((part) => (part.correction ?? part.text).toLowerCase().includes(term))) continue;
+        if (term && !recordingMatch(meta, term)) continue;
         items.push(meta);
       }
       return items.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
@@ -414,6 +450,9 @@ export function createRecordingStore(directory) {
       return change(id, async (meta) => {
         if (!meta.segments) throw new StorageError(409, '录音不支持分块写入');
         if (sequence < meta.chunkCount) return;
+        if (meta.importProgress && meta.size + bytes.length > meta.importProgress.expectedBytes) {
+          throw new StorageError(409, '原音频大小不匹配');
+        }
         if (meta.status !== 'recording' || sequence !== meta.chunkCount) {
           throw new StorageError(409, '录音分块顺序不正确或录音已结束');
         }
@@ -426,10 +465,34 @@ export function createRecordingStore(directory) {
       });
     },
 
+    advanceImport(id, sequence, skipped) {
+      validateSequence(sequence);
+      return change(id, (meta) => {
+        const progress = meta.importProgress;
+        if (!progress || meta.size !== progress.expectedBytes || sequence >= progress.total) {
+          throw new StorageError(409, '原音频或导入进度不匹配');
+        }
+        if (sequence < progress.next) return;
+        if (sequence !== progress.next || (!skipped && !meta.segments.some((part) => part.sequence === sequence))) {
+          throw new StorageError(409, '导入片段尚未保存');
+        }
+        progress.next++;
+        meta.lastCaptureAt = Date.now();
+        meta.status = progress.next === progress.total ? 'complete' : 'recording';
+      });
+    },
+
     saveSegment(id, sequence, bytes, { start, end, checkpoint }) {
       validateSequence(sequence);
       return change(id, async (meta) => {
-        if (!meta.segments || meta.status !== 'recording') {
+        if (meta.importProgress) {
+          const { next, total, expectedBytes } = meta.importProgress;
+          if (meta.size !== expectedBytes || sequence > next || sequence >= total || checkpoint) {
+            throw new StorageError(409, '原音频或导入进度不匹配');
+          }
+          if (sequence < next) return;
+        }
+        if (!meta.segments || (!meta.importProgress && meta.status !== 'recording')) {
           throw new StorageError(409, '录音已结束');
         }
         const previous = meta.segments.find((part) => part.sequence === sequence);
@@ -616,6 +679,9 @@ export function createRecordingStore(directory) {
           meta.customTitle = true;
         }
         if (meta.segments && meta.status === 'recording' && ['complete', 'interrupted'].includes(patch.status)) {
+          if (patch.status === 'complete' && meta.importProgress?.next < meta.importProgress?.total) {
+            throw new StorageError(409, '导入尚未完成');
+          }
           meta.status = patch.status;
           meta.duration = Math.max(meta.duration, Number(patch.duration) || 0);
         }
@@ -634,6 +700,7 @@ export function createRecordingStore(directory) {
 
     async audioStat(meta) {
       if (meta.segments) {
+        if (meta.importProgress && meta.size !== meta.importProgress.expectedBytes) throw new StorageError(409, '原音频尚未保存完整');
         if (!meta.size) throw new StorageError(404, '录音没有音频文件');
         await requireDirectory(partDir(meta.id));
         return { size: meta.size + (meta.systemPcm ? 44 : 0) };

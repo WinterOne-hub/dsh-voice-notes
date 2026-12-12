@@ -25,9 +25,11 @@ macOS 测试使用 Harness Desktop 0.2.2-rc.3。Windows x64 已验证安装、�
 点击工作台标题旁的「使用说明」查看操作步骤，录音期间也可打开。可选择简体中文、English 或跟随 Harness。
 
 - **听写：** 点击聊天输入框的麦克风。默认将文字插入草稿；可在偏好中启用历史保存和窗口内快捷键。
-- **录音和导入：** 在侧栏工作台录音，或导入 MP3、WAV、M4A、FLAC、OGG、Opus、WebM（最多 128 MiB、2 小时）。首次转写需下载 SenseVoice 模型。
-- **历史：** 支持搜索、按时间戳回听、校对和导出 TXT。「重新转写音频」会另存一条历史。
-- **报告和分享：** 可选报告语言。「分享到新会话」将全文或选中文字放入未发送的 Harness 草稿。
+- **录音和导入：** 在侧栏工作台录音，或导入 MP3、WAV、M4A、FLAC、OGG、Opus、WebM（最多 128 MiB、2 小时）。导入时可取消，原音频保存完整后可在历史卡片中继续转写。首次转写需下载 SenseVoice 模型。
+- **历史：** 搜索结果显示命中来源和上下文，点击可定位。支持时间戳回听、校对和导出 TXT。复制文字默认使用校对稿，也可单独复制原始转写。「重新转写音频」会另存一条历史。
+- **报告和分享：** 可选报告语言。跟随转写语言时优先采用录音所选语言，自动录音由所选模型判断。报告中对应原始转写的时间戳可点击回听。「分享到新会话」将全文或选中文字放入未发送的 Harness 草稿。
+
+导入目前仍由浏览器完整解码，长录音会占用较多内存。续跑进度适用于本次改进后导入的录音。
 
 录音和识别在本机处理。启用翻译、整理或报告时，转写文字交给界面所示模型。录音保存在 `~/.dsh/voice-live/recordings`；可从历史中删除。卸载插件不会删除录音或模型缓存。见 [隐私与安全](PRIVACY.md)。
 
@@ -44,7 +46,7 @@ macOS 测试使用 Harness Desktop 0.2.2-rc.3。Windows x64 已验证安装、�
 
 ## 桌面字幕
 
-工作台的「桌面字幕」可选择原文或译文优先。开始录音后打开置顶字幕条，拖动可调整位置，靠近边缘时吸附。点击减号折叠，点击加号恢复。字幕在定稿后逐句显示，短句居中，长句自动换行。录音结束时自动关闭。
+工作台的「桌面字幕」可选择原文或译文优先。开始录音后打开置顶字幕条，拖动可调整位置，靠近边缘时吸附。点击减号折叠，点击加号恢复。字幕在定稿后按顺序逐句显示；译文延迟时显示对应原文。短句居中，长句自动换行。停止录音后显示完已排队的句子，再自动关闭。
 
 ## 多人会议
 
@@ -118,9 +120,11 @@ The studio checks GitHub for updates. Use **Update now** to download, verify and
 Select **How to use Voice Notes** in the studio to open the guide, including while recording. Select Simplified Chinese, English, or Follow Harness as the interface language.
 
 - Dictate in chat or record from the Voice Notes sidebar. Chat dictation inserts text into the draft by default.
-- Import MP3, WAV, M4A, FLAC, OGG, Opus or WebM, up to 128 MiB and two hours. Download the SenseVoice model before the first transcription.
-- Search recordings, replay from timestamps, correct transcripts and export TXT. Re-transcription creates a separate history entry.
-- Generate a report in a selected language, or share the full transcript or an excerpt to an unsent Harness draft.
+- Import MP3, WAV, M4A, FLAC, OGG, Opus or WebM, up to 128 MiB and two hours. Cancel processing and continue from History once the full original audio is saved. Download the SenseVoice model before the first transcription.
+- Search results show the matching source and context. Open a match, replay from timestamps, correct transcripts and export TXT. Copy uses corrected text, with a separate action for the original. Re-transcription creates a separate history entry.
+- Generate a report in a selected language. Follow transcript language uses the known recording language, or lets the selected model identify it for automatic recordings. Report timestamps that match the original transcript support playback. Share the transcript or an excerpt to an unsent Harness draft.
+
+Import still decodes the full audio in the browser and can use substantial memory for long files. Resuming is available for recordings imported with this improvement.
 
 Audio is processed and stored locally. Optional translation, editing and reports send transcript text to the selected model. Uninstalling leaves the archive and model cache on disk. See [Privacy and Security](PRIVACY.md).
 

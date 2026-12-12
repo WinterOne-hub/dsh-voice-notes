@@ -1,13 +1,20 @@
-- 保存失败的录音可以在历史中重试，开始下一条录音后仍可操作。
-- 停录后保留末句字幕的阅读时间，译文延迟时显示对应原文。
-- 分享转写前可确认工作区，默认选当前工作区。
-- 报告保留生成时的模板和语言，切换设置会提示重新生成。
-- 手动检查会显示已是最新版。还有录音待保存时，安装更新前会提示确认。
+- 修复译文等待时字幕漏句，停止后按顺序显示已排队的字幕。
+- 电脑声音录满 60 分钟正常保存，并继续多人会议处理。
+- 默认复制校对稿，搜索显示命中来源并可定位。
+- 报告跟随所选录音语言，支持点击匹配的时间戳回听。
+- 导入支持取消和继续转写，进度保存在本机。
+
+长录音仍由浏览器完整解码。续跑适用于本次更新后导入的录音。
 
 ## English
 
-- Retry pending recording saves from History, even after starting another recording.
-- Desktop captions give the final sentence reading time and show the matching original text if translation is late.
-- Confirm the destination workspace before sharing a transcript.
-- Reports retain their original template and language and show when regeneration is needed.
-- Manual checks confirm when the installed version is current. The installer asks for confirmation while recordings await saving.
+- Preserve queued caption sentences while translations are pending and after stopping.
+- Save normally at the 60-minute computer-audio limit and continue speaker analysis.
+- Copy corrected transcripts and locate search matches by source.
+- Follow the selected recording language and replay matching report timestamps.
+- Cancel and resume imports with progress stored locally.
+
+Long recordings still require full browser decoding. Resuming applies to imports created with this update.
+
+本次覆盖更新 v0.1.1。已安装旧 v0.1.1 的用户需从本页下载新安装包，在 Harness 插件页重新安装。
+This replaces v0.1.1. Existing v0.1.1 installations need to download and reinstall the updated package from this page.
