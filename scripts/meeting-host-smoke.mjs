@@ -58,10 +58,11 @@ initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
     runtime, profile, join(resources, 'runtime/primary-runtime')], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   for (const stream of [host.stderr, host.stdout]) stream.on('data', (data) => { output = (output + data).slice(-20_000); });
   const start = await new Promise((ready, fail) => {
-    const timer = setTimeout(() => fail(new Error('Desktop Host did not start')), 45_000);
+    const timer = setTimeout(() => fail(new Error('Desktop Host did not start: ' + failSafe(output.slice(-4000)))), 45_000);
     host.once('error', (error) => { clearTimeout(timer); fail(error); });
     host.once('exit', (code) => { clearTimeout(timer); fail(new Error(`Desktop Host exited: ${code}`)); });
     host.on('message', (message) => {
+      output += '\nHost event: ' + String(message.type); 
       if (message.type === 'ready') { clearTimeout(timer); ready(new URL(message.url)); }
       if (message.type === 'fatal') { clearTimeout(timer); fail(new Error(failSafe(message.message))); }
     });
