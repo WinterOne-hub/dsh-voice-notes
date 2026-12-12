@@ -25,7 +25,6 @@ window.__ModuleLoader__.load({
     ];
     const CAPTION_SENTENCES = new Intl.Segmenter(undefined, { granularity: 'sentence' });
     const CAPTION_MODES = ['off', 'original', 'translation'];
-    const MAX_PENDING_CAPTIONS = 4;
     const CAPTION_TRANSLATION_WAIT_MS = 1600;
     const CAPTION_FINISH_LIMIT_MS = 15_000;
     const UI_LANGUAGES = ['auto', 'zh', 'en'];
@@ -146,11 +145,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "help.system": "戴耳机录下视频声音",
       "help.systemText": "选择「电脑声音」，开始录制并确认。它采集本机播放的声音，包括同时播放的通知。支持 macOS 14.2+（Apple Silicon）和 Windows x64。",
       "help.import": "转写已有录音",
-      "help.importText": "点击「导入音频」，选择本地文件。首次转写需下载识别模型。单个文件最多 128 MiB、2 小时。",
+      "help.importText": "点击「导入音频」，选择本地文件。最多 128 MiB、2 小时。处理时可取消，原音频保存完整后，可在历史卡片中继续转写。首次使用需下载识别模型。",
       "help.meeting": "多人会议",
       "help.meetingText": "录制或导入前选择「多人会议」场景，也可在历史里识别说话人。处理结束后，在多人转写里修改名称或逐段调整归属。",
       "help.history": "回听、搜索和导出",
-      "help.historyText": "在历史搜索录音或转写，点时间戳回听，或在转写中校对。TXT 导出在录音卡片的操作菜单中。",
+      "help.historyText": "搜索结果显示命中来源和上下文，点击可定位。可校对转写、复制校对稿，并点击转写或报告中对应的时间戳回听。TXT 导出在操作菜单中。",
       "help.report": "报告与分享到新会话",
       "help.reportText": "选择会议纪要、课程笔记或学习笔记，以及输出语言。可将全文或选中文字分享到未发送的新会话草稿。",
       "help.translation": "翻译与延迟诊断",
@@ -467,6 +466,19 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'studio.reportFailed': '{message}',
       'studio.hint': '录音过程中自动保存。停录后可在这里查看转写，或到历史里回听。',
       'history.search': '搜索标题、转写或报告',
+      'history.copyOriginal': '复制原始转写',
+      'history.match.title': '查看标题命中',
+      'history.match.transcript': '查看转写命中',
+      'history.match.original': '查看原始转写命中',
+      'history.match.meeting': '查看发言命中',
+      'history.match.speaker': '查看说话人命中',
+      'history.match.edited': '查看整理稿命中',
+      'history.match.translation': '查看译文命中',
+      'history.match.report': '查看报告命中',
+      'import.resume': '继续转写',
+      'import.paused': '已暂停，可在历史记录中继续转写。',
+      'import.incompleteAudio': '原音频未保存完整，请重新选择文件。',
+      'import.cancelled': '已取消导入。',
       'history.noMatch': '没有匹配的录音。',
       'history.more': '下一页',
       'history.previous': '上一页',
@@ -559,11 +571,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "help.system": "Record playback through headphones",
       "help.systemText": "Select Computer audio, start recording and confirm. It captures playback, including notifications. Requires macOS 14.2+ on Apple Silicon or Windows x64.",
       "help.import": "Transcribe an existing recording",
-      "help.importText": "Select Import audio and choose a local file. First use requires downloading the speech model. Files are limited to 128 MiB and two hours.",
+      "help.importText": "Import a local file up to 128 MiB and two hours. You can cancel processing and continue from History once the full audio is saved. First use requires downloading the speech model.",
       "help.meeting": "Multi-speaker meetings",
       "help.meetingText": "Select Multi-speaker meeting before recording or importing, or identify speakers from history. When it finishes, rename speakers or reassign individual segments.",
       "help.history": "Playback, search and export",
-      "help.historyText": "Search history for recordings or transcript text, select a timestamp to listen, or correct the transcript. Export TXT from the recording’s action menu.",
+      "help.historyText": "Search results show the matching source and context. Select a match to open it, correct or copy the transcript, and use matching transcript or report timestamps for playback. Export TXT from the action menu.",
       "help.report": "Reports and sharing",
       "help.reportText": "Choose Meeting Notes, Lecture Notes or Learning Notes and an output language. Share the full transcript or selected text to an unsent draft in a new chat.",
       "help.translation": "Translation and latency diagnostics",
@@ -880,6 +892,19 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'studio.reportFailed': '{message}',
       'studio.hint': 'Audio is saved as you record. After stopping, view the transcript here or listen in History.',
       'history.search': 'Search titles, transcripts or reports',
+      'history.copyOriginal': 'Copy original transcript',
+      'history.match.title': 'View title match',
+      'history.match.transcript': 'View transcript match',
+      'history.match.original': 'View original transcript match',
+      'history.match.meeting': 'View speaker transcript match',
+      'history.match.speaker': 'View speaker name match',
+      'history.match.edited': 'View edited transcript match',
+      'history.match.translation': 'View translation match',
+      'history.match.report': 'View report match',
+      'import.resume': 'Continue transcription',
+      'import.paused': 'Paused. Continue transcription from History.',
+      'import.incompleteAudio': 'The original audio was not fully saved. Select the file again.',
+      'import.cancelled': 'Import cancelled.',
       'history.noMatch': 'No matching recordings.',
       'history.more': 'Next page',
       'history.previous': 'Previous page',
@@ -1290,6 +1315,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       pcmSamples: 0,
       noticeTimer: undefined,
       meetingAbort: null,
+      importAbort: null,
     };
 
     let localeBound;
@@ -1412,11 +1438,13 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
     function encodeWave(chunks, sampleRate) {
       let total = 0;
       for (const chunk of chunks) total += chunk.length;
-      const source = new Float32Array(total);
-      let at = 0;
-      for (const chunk of chunks) {
-        source.set(chunk, at);
-        at += chunk.length;
+      const source = chunks.length === 1 ? chunks[0] : new Float32Array(total);
+      if (chunks.length > 1) {
+        let at = 0;
+        for (const chunk of chunks) {
+          source.set(chunk, at);
+          at += chunk.length;
+        }
       }
       let samples;
       if (sampleRate === SAMPLE_RATE) {
@@ -1469,7 +1497,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       return btoa(text);
     }
 
-    async function request(path, { method = 'POST', json, bytes, timeout = bytes ? 8000 : 100_000 } = {}) {
+    async function request(path, { method = 'POST', json, bytes, signal, timeout = bytes ? 8000 : 100_000 } = {}) {
       const response = await fetch(`${API}${path}`, {
         method,
         ...(json !== undefined ? {
@@ -1479,7 +1507,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           headers: { 'content-type': 'application/octet-stream' },
           body: bytes,
         } : {}),
-        signal: AbortSignal.timeout(timeout),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
       });
       return readJsonResponse(response);
     }
@@ -1493,6 +1521,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       try {
         return await request(path, options);
       } catch {
+        options?.signal?.throwIfAborted();
         return request(path, options);
       }
     }
@@ -1700,15 +1729,28 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       return recording.correctedText ?? recording.text ?? '';
     }
 
-    async function importAudio(load, { title, mimeType, language, source, meetingSpeakers, reportKind, recordingScene }) {
+    function cancelImport() {
+      engine.importAbort?.abort();
+    }
+
+    function resumeImport(item) {
+      return importAudio(undefined, item, true);
+    }
+
+    async function importAudio(load, options, resume = false) {
       const current = store.get();
       if (current.importing || current.updating || ['requesting', 'recording', 'finishing'].includes(current.phase)) return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      engine.importAbort = controller;
       store.set({ importing: true, importNotice: translate('import.reading'), importError: '' });
-      let run;
+      let recording;
       let audioSaved = false;
       try {
+        const { title, mimeType, language, source, reportKind, recordingScene } = options;
         if (!mimeType) throw new Error(translate('import.invalid'));
         const status = await fetchStatus();
+        signal.throwIfAborted();
         const provider = providerOf(status);
         if (!isUsable(provider)) {
           if (provider && !['requesting', 'recording', 'finishing'].includes(store.get().phase)) {
@@ -1716,9 +1758,23 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           }
           throw new Error(translate('import.prepare'));
         }
-        const audio = await load();
+        let audio;
+        if (resume) {
+          ({ recording } = await request(archivePath(options), { method: 'GET', signal }));
+          const progress = recording.importProgress;
+          if (!progress || progress.next >= progress.total) return;
+          if (!recording.audioUrl || recording.size !== progress.expectedBytes) throw new Error(translate('import.incompleteAudio'));
+          audioSaved = true;
+          const response = await fetch(recording.audioUrl, { cache: 'no-store', signal });
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          audio = await response.blob();
+        } else {
+          audio = await load(signal);
+        }
+        signal.throwIfAborted();
         if (!audio?.size) throw new Error(translate('import.invalid'));
         if (audio.size > MAX_IMPORT_BYTES) throw new Error(translate('import.tooLarge'));
+        if (resume && audio.size !== recording.importProgress.expectedBytes) throw new Error(translate('import.incompleteAudio'));
         let decoded;
         try {
           const decoder = new OfflineAudioContext(1, 1, SAMPLE_RATE);
@@ -1726,61 +1782,77 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         } catch {
           throw new Error(translate('import.decodeFailed'));
         }
+        signal.throwIfAborted();
         if (!Number.isFinite(decoded.duration) || decoded.duration > MAX_IMPORT_SECONDS) {
           throw new Error(translate('import.tooLarge'));
         }
         if (decoded.duration < 0.05) throw new Error(translate('import.invalid'));
-        store.set({ importNotice: translate('import.saving') });
-        const { recording } = await request('/recordings/live', {
-          json: { title, mimeType, language, source, reportKind, recordingScene, providerId: provider.id },
-        });
-        run = { id: recording.id };
-        const path = archivePath(run);
-        const partSize = 1024 * 1024;
-        for (let at = 0; at < audio.size; at += partSize) {
-          const duration = decoded.duration * Math.min(at + partSize, audio.size) / audio.size;
-          await writeArchive(`${path}/chunks/${at / partSize}?duration=${duration}`, {
-            method: 'PUT', bytes: audio.slice(at, at + partSize),
-          });
-        }
-        audioSaved = true;
         const rate = decoded.sampleRate;
         const frames = Math.round(SEGMENT_SECONDS * rate);
         const total = Math.ceil(decoded.length / frames);
+        if (!resume) {
+          store.set({ importNotice: translate('import.saving') });
+          ({ recording } = await request('/recordings/live', {
+            json: { title, mimeType, language, source, reportKind, recordingScene, providerId: provider.id,
+              importProgress: { total, expectedBytes: audio.size, meetingSpeakers: options.meetingSpeakers } },
+          }));
+          const partSize = 1024 * 1024;
+          for (let at = 0; at < audio.size; at += partSize) {
+            signal.throwIfAborted();
+            const duration = decoded.duration * Math.min(at + partSize, audio.size) / audio.size;
+            await writeArchive(`${archivePath(recording)}/chunks/${at / partSize}?duration=${duration}`, {
+              method: 'PUT', bytes: audio.slice(at, at + partSize),
+            });
+          }
+          audioSaved = true;
+        }
+        audio = null;
+        if (recording.importProgress.total !== total) throw new Error(translate('import.decodeFailed'));
+        const path = archivePath(recording);
         const channels = Array.from({ length: decoded.numberOfChannels }, (_, channel) => decoded.getChannelData(channel));
-        let pending = 0;
-        for (let start = 0, id = 0; start < decoded.length; start += frames, id += 1) {
-          const end = Math.min(start + frames, decoded.length);
-          if ((end - start) / rate < 0.05) break;
+        for (let id = recording.importProgress.next; id < total;) {
+          signal.throwIfAborted();
+          const start = id * frames, end = Math.min(start + frames, decoded.length);
+          const existing = recording.segments.find((part) => part.sequence === id);
           store.set({ importNotice: translate('import.progress', { done: id + 1, total }) });
-          if (recordingScene === 'self-study' &&
-              channels.every((channel) => !channel.subarray(start, end).some((sample) => sample !== 0))) continue;
-          const samples = new Float32Array(end - start);
-          for (const channel of channels) {
-            for (let at = start; at < end; at += 1) samples[at - start] += channel[at] / channels.length;
+          const skipped = (end - start) / rate < 0.05 || (recordingScene === 'self-study' &&
+            channels.every((channel) => !channel.subarray(start, end).some((sample) => sample !== 0)));
+          if (!skipped && !existing) {
+            let samples = channels[0].subarray(start, end);
+            if (channels.length > 1) {
+              samples = new Float32Array(end - start);
+              for (const channel of channels) {
+                for (let at = start; at < end; at++) samples[at - start] += channel[at] / channels.length;
+              }
+            }
+            await putSegment(recording, { id, start: start / rate, end: end / rate, wave: encodeWave([samples], rate) });
           }
-          await putSegment(run, { id, start: start / rate, end: end / rate, wave: encodeWave([samples], rate) });
-          try {
-            const result = await request(`${path}/segments/${id}/retry?live=1`);
-            if (result.segment.state !== 'ready') pending += 1;
-          } catch {
-            pending += 1;
+          if (!skipped && existing?.state !== 'ready') {
+            signal.throwIfAborted();
+            try { await request(`${path}/segments/${id}/retry?live=1`, { signal }); }
+            catch { signal.throwIfAborted(); } // The saved segment can be retried from history.
           }
+          signal.throwIfAborted();
+          const progress = await writeArchive(path + '/import-progress', { method: 'PUT', json: { sequence: id, skipped } });
+          id = progress.next;
         }
-        const { recording: saved } = await writeArchive(path, {
-          method: 'PATCH', json: { status: 'complete', duration: decoded.duration },
-        });
-        if (meetingSpeakers !== undefined) void analyzeMeeting(saved, meetingSpeakers, decoded);
-        store.set({ importNotice: translate(pending ? 'import.partial' : 'import.ready', { n: pending }) });
-        return run.id;
+        const { recording: saved } = await request(path, { method: 'GET' });
+        const speakers = saved.importProgress.meetingSpeakers;
+        if (speakers !== undefined && !signal.aborted) void analyzeMeeting(saved, speakers, decoded);
+        store.set({ importNotice: translate(saved.pendingCount ? 'import.partial' : 'import.ready', { n: saved.pendingCount }) });
+        return saved.id;
       } catch (error) {
-        if (run && audioSaved) {
-          await writeArchive(archivePath(run), { method: 'PATCH', json: { status: 'interrupted' } }).catch(() => {});
+        if (recording) {
+          await writeArchive(archivePath(recording), { method: 'PATCH', json: { status: 'interrupted' } }).catch(() => {});
         }
-        store.set({ importNotice: '', importError: messageOf(error) });
+        const resumeHint = recording && translate(audioSaved ? 'import.paused' : 'import.incompleteAudio');
+        store.set(signal.aborted
+          ? { importNotice: resumeHint || translate('import.cancelled'), importError: '' }
+          : { importNotice: resumeHint || '', importError: messageOf(error) });
       } finally {
+        engine.importAbort = null;
         store.set((state) => ({
-          ...state, importing: false, historyVersion: state.historyVersion + (run ? 1 : 0),
+          ...state, importing: false, historyVersion: state.historyVersion + (recording ? 1 : 0),
         }));
       }
     }
@@ -2060,11 +2132,17 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         async stopNative() {
           if (!capture.stopping) capture.stopping = request(`/system-audio/${session.id}`, { method: 'DELETE' });
           const result = await capture.stopping;
-          if (result.code && engine.capture === capture && engine.run) {
-            engine.run.interrupted = true;
-            store.set({ captureWarning: computerAudioMessage(result.code, result.seconds) });
-          }
           await capture.reading;
+          if (engine.capture !== capture || !engine.run) return;
+          if (result.code === 'limit' && !capture.readFailed && !engine.run.interrupted) {
+            // Use the saved PCM duration, including when the UI received EOF late.
+            engine.run.duration = result.seconds;
+            store.set({ elapsed: result.seconds, captureWarning: computerAudioMessage('limit') });
+          } else if (capture.readFailed || (result.code && result.code !== 'limit')) {
+            engine.run.interrupted = true;
+            const code = result.code === 'limit' ? 'captureFailed' : result.code;
+            store.set({ captureWarning: computerAudioMessage(code, result.seconds) });
+          }
         },
         async close() {
           controller.abort();
@@ -2072,7 +2150,6 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         },
         start(generation) {
           capture.reading = (async () => {
-            let failed = false;
             try {
               const response = await fetch(`${API}/system-audio/${session.id}/stream`, { signal: controller.signal });
               if (!response.ok || !response.body) throw new Error('Audio stream unavailable');
@@ -2090,7 +2167,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 ingestSamples(samples, generation);
               }
               if (remainder.length) throw new Error('Incomplete audio sample');
-            } catch { failed = !controller.signal.aborted; }
+            } catch { capture.readFailed = !controller.signal.aborted; }
             finally {
               if (generation === engine.generation && store.get().phase === 'recording') {
                 const status = await request(`/system-audio/${session.id}`, { method: 'GET', timeout: 3000 })
@@ -2098,8 +2175,9 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 // Schedule after this reader settles; finish waits for it when flushing.
                 queueMicrotask(() => {
                   if (generation !== engine.generation || store.get().phase !== 'recording') return;
-                  const interrupted = failed || status.active || Boolean(status.code);
-                  if (interrupted) store.set({ captureWarning: computerAudioMessage(status.code, status.seconds) });
+                  const interrupted = capture.readFailed || status.active || (status.code && status.code !== 'limit');
+                  if (interrupted) store.set({ captureWarning: computerAudioMessage(
+                    status.code === 'limit' ? 'captureFailed' : status.code, status.seconds) });
                   void finish(interrupted ? 'interrupted' : 'stop');
                 });
               }
@@ -2414,7 +2492,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               store.set({
                 translationText: run.translated, translationLabel: targetLabel(target),
                 ...(captionText && index === chunks.length - 1 ? {
-                  captionTranslation: { ...caption, text: captionText },
+                  captionTranslation: { ...caption, target, text: captionText },
                 } : {}),
               });
               if (index === 0 && body.text) recordLatency(run, 'translation', startedAt);
@@ -2472,21 +2550,18 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       }
     }
 
-    function resolveReportLanguage(preference, source) {
+    function resolveReportLanguage(preference, sourceLanguage) {
       if (preference !== 'auto') return preference;
-      if (/[\u3040-\u30ff]/.test(source)) return 'ja';
-      if (/[\uac00-\ud7af]/.test(source)) return 'ko';
-      const han = (source.match(/[\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length;
-      const latin = (source.match(/[A-Za-z]/g) ?? []).length;
-      return han > 0 && han >= latin * 0.4 ? 'zh' : 'en';
+      return REPORT_LANGUAGES.some(([code]) => code !== 'auto' && code === sourceLanguage) ? sourceLanguage : 'auto';
     }
 
-    async function createMeetingReport(source, model, preference, kind = 'meeting') {
-      const language = resolveReportLanguage(preference, source);
-      let actualLanguage = language;
+    async function createMeetingReport(source, model, preference, kind = 'meeting', sourceLanguage) {
+      let language = resolveReportLanguage(preference, sourceLanguage);
+      let actualLanguage = language === 'auto' ? undefined : language;
       const send = async (text, mode, compact) => {
         const body = await request('/report', { json: { text, mode, compact, language, model, kind } });
-        actualLanguage = body.languageCode ?? language;
+        actualLanguage = body.languageCode ?? actualLanguage;
+        if (actualLanguage) language = actualLanguage;
         return String(body.report ?? '').trim();
       };
       if (source.length <= 12_000) {
@@ -2515,7 +2590,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         const reportKind = reportTemplate(recording.reportKind, run.recordingScene, run.source);
         const source = recordingText(recording, translate, reportKind !== 'meeting').trim();
         if (!source) { store.set({ reporting: false }); return; }
-        const result = await createMeetingReport(source, run.model, store.get().reportLanguage, reportKind);
+        const result = await createMeetingReport(source, run.model, store.get().reportLanguage, reportKind, recording.language);
         const { recording: updated } = await request(archivePath(run), {
           method: 'PATCH',
           json: { report: result.text, generatedReportKind: reportKind, generatedReportLanguage: result.language,
@@ -2535,7 +2610,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
     }
 
     async function begin(inputActions, sessionId, locked, surface = 'composer') {
-      if (locked || store.get().updating) return;
+      if (locked || store.get().updating || store.get().importing) return;
       if (store.get().phase !== 'idle' && store.get().phase !== 'result' && store.get().phase !== 'error') {
         return;
       }
@@ -3850,12 +3925,22 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       return segments?.find((part) => seconds >= part.start && seconds < part.end)?.sequence ?? null;
     }
 
-    function ReportBody({ text }) {
+    function ReportBody({ text, seek, timestamps = [], query = '' }) {
       const blocks = [];
       let list;
       let paragraph = [];
+      const references = (value) => value.split(/(\[\d{1,3}:\d{2}(?::\d{2})?\])/g).map((part, index) => {
+        if (!/^\[\d{1,3}:\d{2}(?::\d{2})?\]$/.test(part)) return highlighted(part, query);
+        const fields = part.slice(1, -1).split(':').map(Number);
+        if (fields.slice(1).some((field) => field > 59)) return part;
+        const seconds = fields.reduce((total, field) => total * 60 + field, 0);
+        const start = timestamps.find((at) => Math.floor(at) === seconds);
+        return seek && start !== undefined
+          ? h('button', { key: index, type: 'button', className: 'vls-mini vls-seek', onClick: () => seek(start) }, part)
+          : part;
+      });
       const emphasis = (value) => value.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
-        index % 2 ? h('strong', { key: index }, part.slice(2, -2)) : part);
+        index % 2 ? h('strong', { key: index }, references(part.slice(2, -2))) : references(part));
       const flush = () => {
         if (paragraph.length) blocks.push(h('p', { key: blocks.length }, emphasis(paragraph.join('\n'))));
         if (list) blocks.push(h(list.tag, { key: blocks.length, ...(list.tag === 'ol' ? { start: list.start } : {}) },
@@ -3891,13 +3976,15 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           choices.map((kind) => h('option', { key: kind, value: kind }, t(`report.kind.${kind}`)))));
     }
 
-    function ReportLanguageSelect({ value, setValue, t, disabled }) {
+    function ReportLanguageSelect({ value, setValue, t, disabled, sourceLanguage }) {
+      const known = REPORT_LANGUAGES.find(([code]) => code !== 'auto' && code === sourceLanguage)?.[1];
       return h('label', { className: 'vls-lang' },
         t('report.language'),
         h('select', {
           className: 'vl-select', value, disabled,
           onChange: (event) => setValue(event.target.value),
-        }, REPORT_LANGUAGES.map(([code, label]) => h('option', { key: code, value: code }, code === 'auto' ? t(label) : label))),
+        }, REPORT_LANGUAGES.map(([code, label]) => h('option', { key: code, value: code },
+          code === 'auto' ? t(label) + (known ? ` · ${known}` : '') : label))),
       );
     }
 
@@ -4304,6 +4391,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const [recordingQuery, setRecordingQuery] = React.useState('');
       const [selection, setSelection] = React.useState(null);
       const [shareChoice, setShareChoice] = React.useState(null);
+      const [searchTarget, setSearchTarget] = React.useState(null);
       const [recognitionLanguage, setRecognitionLanguage] = React.useState(item.language || 'auto');
       const selectedReportKind = reportTemplate(details?.reportKind ?? item.reportKind, item.recordingScene, item.source);
       const [reportLanguage, setReportLanguage] = React.useState(item.generatedReportLanguage ?? store.get().reportLanguage);
@@ -4313,6 +4401,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const cardTop = React.useRef(null);
       const reportToggle = React.useRef(null);
       const meetingRoot = React.useRef(null);
+      const cardRoot = React.useRef(null);
       const path = `/recordings/${item.id}`;
       const itemMeetingJob = meetingJob?.id === item.id ? meetingJob : null;
       const original = details?.text ?? item.text;
@@ -4386,6 +4475,39 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
       React.useEffect(() => { syncPlayback(); }, [details]);
 
+      React.useEffect(() => {
+        if (!searchTarget || !details || !cardRoot.current) return;
+        const source = searchTarget.source;
+        const row = searchTarget.sequence !== undefined
+          ? cardRoot.current.querySelector(`[data-sequence="${searchTarget.sequence}"]`) : null;
+        const target = (source === 'original' ? row?.querySelector('[data-search-source="original"]') : row) ??
+          cardRoot.current.querySelector(`[data-search-source="${source}"]`);
+        if (!target) return;
+        if (target.tagName === 'DETAILS') target.open = true;
+        // A match may be inside the original-text disclosure or a speaker form.
+        let parent = target.parentElement;
+        while (parent && parent !== cardRoot.current) {
+          if (parent.tagName === 'DETAILS') parent.open = true;
+          parent = parent.parentElement;
+        }
+        const mark = target.querySelector('mark') ?? target;
+        mark.scrollIntoView({ block: 'nearest' });
+        target.focus({ preventScroll: true });
+        setSearchTarget(null);
+      }, [searchTarget, details, expanded, tool, moreOpen]);
+
+      function openSearchMatch() {
+        const match = item.searchMatch;
+        if (!match) return;
+        setSearchTarget(match);
+        if (match.source === 'report') setTool('report');
+        else if (['speaker', 'meeting'].includes(match.source)) {
+          setMeetingSearch(query);
+          setTool('meeting');
+        } else if (['edited', 'translation'].includes(match.source)) setMoreOpen(true);
+        else setExpanded(true);
+      }
+
       function locateMatch() {
         setError('');
         setExpanded(true);
@@ -4418,6 +4540,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       async function copyOriginal() {
         const recording = details ?? await fetchDetails();
         await copy(recording.text, item.id);
+      }
+
+      async function copyTranscript() {
+        const recording = details ?? await fetchDetails();
+        await copy(recordingText(recording, t), item.id);
       }
 
       function share(excerpt) {
@@ -4456,7 +4583,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           const model = (await fetchStatus()).model;
           if (!modelKey(model)) throw new Error(t('model.unavailable'));
           if (!window.confirm(t('report.send', { model: `${model.provider} / ${model.model}` }))) return;
-          const result = await createMeetingReport(transcript, model, reportLanguage, kind);
+          const result = await createMeetingReport(transcript, model, reportLanguage, kind, recording.language);
           const { recording: updated } = await request(path, {
             method: 'PATCH',
             json: { report: result.text, generatedReportKind: kind, generatedReportLanguage: result.language,
@@ -4587,7 +4714,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           ),
           meeting ? h(React.Fragment, null,
             h('p', { className: 'vl-note' }, t('meeting.hint')),
-            h('details', null,
+            h('details', { 'data-search-source': 'speaker', tabIndex: -1 },
               h('summary', { className: 'vl-note' }, t('meeting.rename')),
               meeting.speakers.map((speaker) => h('form', { key: speaker.id, className: 'vls-options-row',
                 onSubmit: (event) => {
@@ -4605,7 +4732,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             h('input', { type: 'search', className: 'vls-input vls-search', value: meetingSearch ?? query, maxLength: 200,
               'aria-label': t('history.searchThis'), placeholder: t('history.searchThis'),
               onChange: (event) => setMeetingSearch(event.target.value) }),
-            h('div', { className: 'vls-transcript-open', ref: meetingRoot, tabIndex: 0, 'aria-label': t('meeting.view') },
+            h('div', { className: 'vls-transcript-open', ref: meetingRoot, tabIndex: 0, 'data-search-source': 'meeting', 'aria-label': t('meeting.view') },
               h('ol', { className: 'vls-segments' }, rows.map((turn) =>
                 h('li', { className: 'vls-segment', key: turn.id },
                   h('button', { type: 'button', className: 'vls-mini vls-seek', onClick: () => seek(turn.start) },
@@ -4649,7 +4776,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const firstPending = details?.segments?.find((part) => part.state !== 'ready');
       const reportStale = Boolean(details?.reportStale || details?.meetingReportStale);
       const generatedLanguage = REPORT_LANGUAGES.find(([code]) => code === details?.generatedReportLanguage)?.[1];
-      const languageChanged = generatedLanguage && reportLanguage !== 'auto' && reportLanguage !== details.generatedReportLanguage;
+      const expectedLanguage = resolveReportLanguage(reportLanguage, item.language);
+      const languageChanged = generatedLanguage && expectedLanguage !== 'auto' && expectedLanguage !== details.generatedReportLanguage;
       const hasDetails = Boolean(original || text || details?.segments?.length || item.segmentCount > 0 ||
         item.hasTranscript || item.hasCorrections);
       const hasTranscript = details?.meeting || item.hasMeeting || (details ? Boolean(text.trim()) : (item.hasTranscript ?? Boolean(text)));
@@ -4674,15 +4802,15 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           reportKind: selectedReportKind,
         });
       }
-      const derived = (value, label) => value
-        ? h('details', { className: 'vls-report-block' },
+      const derived = (value, label, source) => value
+        ? h('details', { className: 'vls-report-block', 'data-search-source': source, tabIndex: -1 },
             h('summary', { className: 'vls-report-summary' }, label),
-            h('div', { className: 'vls-report-text' }, value),
+            h('div', { className: 'vls-report-text' }, highlighted(value, query)),
             h('button', { type: 'button', className: 'vl-btn', onClick: () => void copy(value, `${item.id}:${label}`) },
               copiedId === `${item.id}:${label}` ? t('studio.copied') : t('result.copy')),
           )
         : null;
-      return h('li', { className: 'vls-item' },
+      return h('li', { className: 'vls-item', ref: cardRoot },
         h('div', { className: 'vls-item-head' },
           rename ? h('form', { className: 'vls-item-head', onSubmit: renameRecording },
             h('input', { className: 'vls-input', 'aria-label': t('history.title'), value: title, required: true,
@@ -4697,7 +4825,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             h('button', { type: 'submit', className: 'vls-mini', disabled: !!busy || !title.trim() }, t('history.save')),
             h('button', { type: 'button', className: 'vls-mini', disabled: !!busy, onClick: () => setRename(false) }, t('studio.cancel')),
           ) : h(React.Fragment, null,
-            h('span', { className: 'vls-item-title', title: currentTitle }, highlighted(currentTitle, query) || t('studio.noText')),
+            h('span', { className: 'vls-item-title', title: currentTitle, 'data-search-source': 'title', tabIndex: -1 }, highlighted(currentTitle, query) || t('studio.noText')),
             h('button', { type: 'button', className: 'vls-mini', disabled: active || !!busy,
               onClick: () => { setTitle(currentTitle); setRename(true); } }, t('history.rename')),
             h('button', { type: 'button', className: 'vls-mini', 'data-danger': 'true', disabled: active || !!busy,
@@ -4743,15 +4871,17 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 }, t('interpret.title')) : null,
               ),
             ) : null,
-          h('details', { onToggle: (event) => setMoreOpen(event.currentTarget.open) },
+          h('details', { open: moreOpen, onToggle: (event) => setMoreOpen(event.currentTarget.open) },
           h('summary', null, t('history.moreActions')),
           h('div', { className: 'vls-item-actions' },
             !active && item.audioUrl ? h('button', {
               type: 'button', className: 'vls-mini', 'aria-expanded': tool === 'transcribe',
               disabled: importing || Boolean(busy), onClick: () => setTool(tool === 'transcribe' ? '' : 'transcribe'),
             }, t('import.retranscribe')) : null,
-            original ? h('button', { type: 'button', className: 'vls-mini', disabled: !!busy,
-              onClick: () => void run('copy', copyOriginal) }, copiedId === item.id ? t('studio.copied') : t('studio.copy')) : null,
+            hasTranscript ? h('button', { type: 'button', className: 'vls-mini', disabled: !!busy,
+              onClick: () => void run('copy', copyTranscript) }, copiedId === item.id ? t('studio.copied') : t('studio.copy')) : null,
+            item.hasCorrections || item.hasMeeting ? h('button', { type: 'button', className: 'vls-mini', disabled: !!busy,
+              onClick: () => void run('copy', copyOriginal) }, t('history.copyOriginal')) : null,
             !active && item.downloadUrl
               ? h('a', { className: 'vls-mini', href: item.downloadUrl, download: true }, t('studio.download')) : null,
             !active && original ? h('a', { className: 'vls-mini', download: true,
@@ -4759,13 +4889,20 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             !active && item.hasCorrections ? h('a', { className: 'vls-mini', download: true,
               href: `${API}${path}/transcript?variant=corrected` }, t('history.exportCorrected')) : null,
           ),
-          derived(details?.editedText, t('model.edited')),
-          derived(details?.translation, t('live.translation')),
+          derived(details?.editedText, t('model.edited'), 'edited'),
+          derived(details?.translation, t('live.translation'), 'translation'),
           ),
         ),
         active ? h('p', { className: 'vl-note' }, t('history.active')) : null,
         item.status === 'interrupted' ? h('p', { className: 'vl-note' }, t('history.interrupted')) : null,
         pendingCount && tool !== 'report' ? h('p', { className: 'vl-note' }, t('history.pending', { n: pendingCount })) : null,
+        item.importProgress && item.importProgress.next < item.importProgress.total ? h('div', { className: 'vls-options-row' },
+          h('span', { className: 'vl-note' }, t('import.progress', { done: item.importProgress.next, total: item.importProgress.total })),
+          item.size === item.importProgress.expectedBytes
+            ? h('button', { type: 'button', className: 'vls-mini', disabled: importing || Boolean(busy),
+                onClick: () => void resumeImport(item) }, t('import.resume'))
+            : h('span', { className: 'vl-note' }, t('import.incompleteAudio')),
+        ) : null,
         error ? h('p', { className: 'vls-error', role: 'status' }, error) : null,
         item.audioUrl && !active ? h('audio', { className: 'vls-audio', hidden: !playerVisible, controls: true, preload: 'none',
           src: item.audioUrl, ref: audioRef,
@@ -4797,7 +4934,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             title: t('import.retranscribeHint'), onClick: retranscribe }, t('import.retranscribe')),
           h('p', { className: 'vl-note' }, t('import.retranscribeHint')),
         ) : null,
-        reportOpen ? h('section', { className: 'vls-report-block', 'aria-label': t('history.report') },
+        reportOpen ? h('section', { className: 'vls-report-block', 'aria-label': t('history.report'), 'data-search-source': 'report', tabIndex: -1 },
           details?.reportPending ? h('div', { className: 'vls-report-notice', role: 'status' },
             h('span', null, pendingCount ? t('history.pending', { n: pendingCount }) : t('report.pending')), ' ',
             firstPending ? h('button', { type: 'button', className: 'vl-btn', onClick: goToPending }, t('report.goPending'))
@@ -4808,16 +4945,17 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             t(details?.reportTemplateStale ? 'report.templateChanged' : reportStale ? 'meeting.reportStale' : 'report.languageChanged')) : null,
           hasTranscript ? h('div', { className: 'vls-options-row' },
             h(ReportTemplateSelect, { t, value: selectedReportKind, setValue: chooseReportKind, disabled: Boolean(busy) }),
-            h(ReportLanguageSelect, { t, value: reportLanguage, setValue: setReportLanguage, disabled: Boolean(busy) }),
+            h(ReportLanguageSelect, { t, value: reportLanguage, setValue: setReportLanguage, disabled: Boolean(busy), sourceLanguage: item.language }),
             h('button', { type: 'button', className: 'vls-mini', disabled: Boolean(busy) || !details || details.reportPending, onClick: generateReport },
               t(busy === 'report' ? 'studio.generating' : reportStale || languageChanged ? 'report.regenerate' : 'report.generate')),
           ) : null,
           !details && !error ? h('p', { className: 'vl-note' }, t('studio.loading')) : null,
           details?.report ? h('div', null,
-            details.generatedReportKind && generatedLanguage ? h('p', { className: 'vl-note' }, t('report.generatedWith', {
-              template: t(`report.kind.${details.generatedReportKind}`), language: generatedLanguage,
+            details.generatedReportKind ? h('p', { className: 'vl-note' }, t('report.generatedWith', {
+              template: t(`report.kind.${details.generatedReportKind}`), language: generatedLanguage ?? t('report.auto'),
             })) : null,
-            h(ReportBody, { text: details.report }),
+            h(ReportBody, { text: details.report, query, seek: item.audioUrl && !active ? seek : undefined,
+              timestamps: details.meeting?.turns.map((turn) => turn.start) ?? details.segments?.map((part) => part.start) ?? [] }),
             h('button', { type: 'button', className: 'vls-mini', disabled: details.reportStale || details.meetingReportStale, onClick: () => void copy(details.report, `${item.id}:report`) },
               t(copiedId === `${item.id}:report` ? 'studio.copied' : 'studio.copyReport')),
           ) : null,
@@ -4827,8 +4965,12 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             reportToggle.current?.focus({ preventScroll: true });
           } }, t('history.foldReport')),
         ) : null,
+        item.searchMatch ? h('div', { className: 'vls-search-match' },
+          h('button', { type: 'button', className: 'vls-mini', onClick: openSearchMatch }, t(`history.match.${item.searchMatch.source}`)),
+          h('p', { className: 'vls-item-text' }, highlighted(item.searchMatch.snippet, query)),
+        ) : null,
         !expanded ? h(React.Fragment, null,
-          h('p', { className: 'vls-item-text' }, highlighted(text.slice(0, 500), shownQuery) || t('studio.noText')),
+          !item.searchMatch ? h('p', { className: 'vls-item-text' }, highlighted(text.slice(0, 500), shownQuery) || t('studio.noText')) : null,
           hasDetails && text ? h('button', { type: 'button', className: 'vls-mini', 'aria-expanded': false,
             onClick: () => setExpanded(true) }, t('history.expandTranscript')) : null,
         ) : null,
@@ -4848,7 +4990,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               ? h('button', { type: 'button', className: 'vls-mini', onClick: locateMatch },
                   t(jump?.term === term && matches > 1 ? 'history.nextMatch' : 'history.jump')) : null,
           ),
-          h('div', { className: 'vls-transcript-open', ref: transcriptRoot, tabIndex: 0,
+          h('div', { className: 'vls-transcript-open', ref: transcriptRoot, tabIndex: 0, 'data-search-source': 'transcript',
             'aria-label': t('history.details') },
             details.segments?.length ? h('ol', { className: 'vls-segments', ref: segmentList }, details.segments.map((part) =>
               h('li', {
@@ -4868,7 +5010,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                   part.state === 'ready'
                     ? h('span', { 'data-vls-transcript': true }, highlighted(part.correction ?? part.text, shownQuery) || t('history.emptySegment'))
                     : part.error || '',
-                  part.correction !== undefined ? h('details', null,
+                  part.correction !== undefined ? h('details', { 'data-search-source': 'original', tabIndex: -1 },
                     h('summary', null, t('history.original')),
                     h('span', { 'data-vls-transcript': true }, highlighted(part.text, shownQuery)),
                   ) : null,
@@ -4878,7 +5020,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             )) : h('div', null,
               h('p', { className: 'vls-item-text', 'data-open': 'true', 'data-vls-transcript': true },
                 highlighted(text, shownQuery) || t('studio.noText')),
-              details.hasCorrections ? h('details', null, h('summary', null, t('history.original')),
+              details.hasCorrections ? h('details', { 'data-search-source': 'original', tabIndex: -1 }, h('summary', null, t('history.original')),
                 h('p', { className: 'vls-item-text', 'data-open': 'true', 'data-vls-transcript': true },
                   highlighted(details.text, shownQuery))) : null,
               original && !active ? correctionControls('whole', details.text, details.correctedText) : null,
@@ -5642,7 +5784,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                   setValue: (reportKind) => { store.set({ reportKind }); savePrefs({ reportKind }); },
                 }),
                 h(ReportLanguageSelect, {
-                  t, value: state.reportLanguage, disabled: state.reporting,
+                  t, value: state.reportLanguage, disabled: state.reporting, sourceLanguage: state.sourceLanguage,
                   setValue: (reportLanguage) => {
                     store.set({ reportLanguage });
                     savePrefs({ reportLanguage });
@@ -5671,6 +5813,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               ) : null,
             ),
             state.importNotice ? h('p', { className: 'vl-note', role: 'status' }, state.importNotice) : null,
+            state.importing ? h('button', { type: 'button', className: 'vls-mini', onClick: cancelImport }, t('studio.cancel')) : null,
             state.importError ? h('p', { className: 'vls-error', role: 'alert' }, state.importError) : null,
             body,
           ),
@@ -5785,25 +5928,9 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const path = '/desktop-captions';
       const endpoint = API + path;
 
-      function collect(session, state) {
-        const original = state.captionOriginal;
-        if (!original || session.last === original) return 0;
-        const preferTranslation = state.captionMode === 'translation' && state.translate &&
-          state.targetLanguage !== engine.run?.language;
-        const translation = preferTranslation && state.captionTranslation?.segment === original.segment &&
-          state.captionTranslation;
-        if (preferTranslation && !translation && !state.translateError) {
-          const now = performance.now();
-          if (session.waitingFor !== original) {
-            session.waitingFor = original;
-            session.fallbackAt = now + CAPTION_TRANSLATION_WAIT_MS;
-          }
-          if (now < session.fallbackAt) return session.fallbackAt - now;
-        }
-        session.last = original;
-        const source = translation ? state.targetLanguage : 'original';
-        const chunk = translation || original;
+      function enqueueSentences(session, chunk, source) {
         if (session.source !== source) {
+          if (session.tail) session.queue.push(session.tail);
           session.source = source;
           session.tail = '';
         }
@@ -5823,8 +5950,32 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           session.queue.push(session.tail);
           session.tail = '';
         }
-        const limit = session.closing ? 1 : MAX_PENDING_CAPTIONS;
-        if (session.queue.length > limit) session.queue.splice(0, session.queue.length - limit);
+      }
+
+      function collect(session, state) {
+        const now = performance.now();
+        const original = state.captionOriginal;
+        const target = state.captionMode === 'translation' && state.translate &&
+          state.targetLanguage !== engine.run?.language ? state.targetLanguage : null;
+        if (original && session.lastOriginal !== original) {
+          session.lastOriginal = original;
+          session.pending.set(original.segment, { original, target, fallbackAt: now + CAPTION_TRANSLATION_WAIT_MS });
+          clearTimeout(session.closeTimer);
+          session.closeTimer = undefined;
+        }
+        const translation = state.captionTranslation;
+        const waiting = translation && session.pending.get(translation.segment);
+        if (waiting && waiting.target === (translation.target ?? state.targetLanguage)) waiting.translation = translation;
+
+        for (const [id, item] of session.pending) {
+          const wantsTranslation = target && item.target === target;
+          const translated = wantsTranslation && item.translation;
+          if (wantsTranslation && !translated && !state.translateError && now < item.fallbackAt) {
+            return item.fallbackAt - now;
+          }
+          enqueueSentences(session, translated || item.original, translated ? target : 'original');
+          session.pending.delete(id);
+        }
         return 0;
       }
 
@@ -5873,11 +6024,12 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       function update() {
         const state = store.get();
         const finishing = ['finishing', 'result'].includes(state.phase);
+        if (current && current.generation !== engine.generation) stop();
         if (state.captionMode === 'off' || (state.phase !== 'recording' && !finishing)) { stop(); return; }
         if (!current) {
           if (finishing) return;
           const session = { id: crypto.randomUUID(), controller: new AbortController(),
-            queue: [], tail: '', nextAt: 0 };
+            generation: engine.generation, pending: new Map(), queue: [], tail: '', nextAt: 0 };
           current = session;
           if (state.captionError) store.set({ captionError: '' });
           void open(session, translate('caption.waiting'));
@@ -5886,7 +6038,6 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         if (session.failed) { if (finishing) stop(); return; }
         if (finishing && !session.closing) {
           session.closing = true;
-          session.queue = session.queue.slice(-1);
           session.nextAt = Math.min(session.nextAt, performance.now() + 1200);
           clearTimeout(session.timer);
           session.timer = undefined;
@@ -5900,12 +6051,12 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           session.waitTimer = undefined;
         }
         if (!session.ready || session.timer || session.sending) return;
-        // Let the last ASR result replace old queued captions once the recording is finalized.
+        // Wait for the final ASR result before draining captions after stopping.
         if (state.phase === 'finishing') return;
         if (session.closing && wait) return;
         if (session.closing) clearTimeout(session.finishTimer);
         if (session.closing && session.tail) {
-          session.queue = [session.tail];
+          session.queue.push(session.tail);
           session.tail = '';
         }
         if (!session.queue.length) {
@@ -5989,7 +6140,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
     function handleDictationShortcut(event) {
       const state = store.get();
-      if (state.updating || state.shortcut === 'off' || !event.ctrlKey || !event.shiftKey || event.altKey ||
+      if (state.updating || state.importing || state.shortcut === 'off' || !event.ctrlKey || !event.shiftKey || event.altKey ||
           event.metaKey || event.code !== state.shortcut || event.isComposing) return;
       if (state.phase === 'recording') {
         event.preventDefault();
@@ -6036,6 +6187,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         ctx.effect(() => () => style.remove(), 'voice-live: styles');
         ctx.effect(
           () => () => {
+            cancelImport();
             void cancel(true);
             if (engine.audio && engine.audio.state !== 'closed') {
               engine.audio.close().catch(() => {});

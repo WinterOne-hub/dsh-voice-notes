@@ -77,8 +77,11 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
     if (!current || current.id !== id) throw new SystemAudioError('missingSession', 404);
     return current;
   };
+  const recordReason = (session, code) => {
+    if (code && (!session.code || session.code === 'limit')) session.code = code;
+  };
   const endProcess = (session, code) => {
-    if (code && !session.code) session.code = code;
+    recordReason(session, code);
     if (session.stopping) return;
     session.stopping = true;
     session.child.stdin.end('stop\n');
@@ -130,7 +133,7 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
         let newline;
         while ((newline = stderr.indexOf('\n')) >= 0) {
           const line = stderr.slice(0, newline); stderr = stderr.slice(newline + 1);
-          try { const event = JSON.parse(line); if (event.event === 'error') session.code = codes.has(event.code) ? event.code : 'captureFailed'; }
+          try { const event = JSON.parse(line); if (event.event === 'error') recordReason(session, codes.has(event.code) ? event.code : 'captureFailed'); }
           catch { endProcess(session, 'captureFailed'); }
         }
       });
@@ -157,8 +160,11 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
         try {
           for await (const data of child.stdout) {
             session.lastData = Date.now();
-            if (session.bytes + length + data.length > SYSTEM_AUDIO_SECONDS * PCM_BYTES_PER_SECOND) { endProcess(session, 'limit'); break; }
-            const bytes = remainder.length ? Buffer.concat([remainder, data]) : data;
+            const available = SYSTEM_AUDIO_SECONDS * PCM_BYTES_PER_SECOND - session.bytes - length;
+            if (!available) continue;
+            const input = data.subarray(0, available - remainder.length);
+            const bytes = remainder.length ? Buffer.concat([remainder, input]) : input;
+            if (bytes.length === available) endProcess(session, 'limit');
             const aligned = bytes.length - bytes.length % 2;
             remainder = bytes.subarray(aligned);
             if (aligned) {
