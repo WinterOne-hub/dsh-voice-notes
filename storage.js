@@ -183,7 +183,41 @@ async function secureFile(path, kind, mode) {
 }
 
 export const REPORT_KINDS = ['meeting', 'lecture', 'learning'];
+export const TARGET_LANGUAGES = {
+  en: 'English', zh: '简体中文', yue: '粤语', ja: '日本語', ko: '한국어',
+  fr: 'Français', de: 'Deutsch', es: 'Español', pt: 'Português', ru: 'Русский',
+  it: 'Italiano', ar: 'العربية', th: 'ไทย', vi: 'Tiếng Việt',
+};
 const RECORDING_SCENES = ['auto', 'meeting', 'lecture', 'self-study'];
+
+function selectedReportKind(meta) {
+  if (REPORT_KINDS.includes(meta.reportKind)) return meta.reportKind;
+  if (meta.recordingScene === 'self-study') return 'learning';
+  if (['lecture', 'meeting'].includes(meta.recordingScene)) return meta.recordingScene;
+  return meta.source === 'system' ? 'learning' : 'meeting';
+}
+
+export function reportTemplateStale(meta) {
+  const previous = meta.generatedReportKind ?? meta.legacyReportSelection;
+  return Boolean(meta.report && previous && previous !== selectedReportKind(meta));
+}
+
+function setReportProvenance(meta, patch) {
+  if (patch.generatedReportKind !== undefined && !REPORT_KINDS.includes(patch.generatedReportKind)) {
+    throw new StorageError(400, '无效报告类型');
+  }
+  if (patch.generatedReportLanguage !== undefined &&
+      (typeof patch.generatedReportLanguage !== 'string' || !Object.hasOwn(TARGET_LANGUAGES, patch.generatedReportLanguage))) {
+    throw new StorageError(400, '无效报告语言');
+  }
+  delete meta.legacyReportSelection;
+  // Earlier clients sent the template alongside the generated text as reportKind.
+  const kind = patch.generatedReportKind ?? patch.reportKind;
+  if (patch.report && REPORT_KINDS.includes(kind)) meta.generatedReportKind = kind;
+  else delete meta.generatedReportKind;
+  if (patch.report && patch.generatedReportLanguage) meta.generatedReportLanguage = patch.generatedReportLanguage;
+  else delete meta.generatedReportLanguage;
+}
 
 /** @param {string} directory absolute recordings directory */
 export function createRecordingStore(directory) {
@@ -250,7 +284,7 @@ export function createRecordingStore(directory) {
       const meta = await readMeta(id);
       const legacySource = meta.report && !meta.reportSource ? reportSource(meta) : undefined;
       await work(meta);
-      if (legacySource && !meta.reportSource && legacySource !== reportSource(meta)) meta.reportStale = true;
+      if (meta.report && legacySource && !meta.reportSource && legacySource !== reportSource(meta)) meta.reportStale = true;
       await writeMeta(meta);
       return meta;
     });
@@ -289,7 +323,7 @@ export function createRecordingStore(directory) {
   }
 
   async function save({ audio, mimeType, text, translation, duration, language, providerId,
-    title, report, diagnostics, source, reportKind, recordingScene, systemPcm = false, live = false }) {
+    title, report, diagnostics, source, reportKind, generatedReportKind, generatedReportLanguage, recordingScene, systemPcm = false, live = false }) {
     await ensure();
     const mime = normalizeMime(mimeType);
     const id = `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
@@ -313,6 +347,7 @@ export function createRecordingStore(directory) {
     };
     if (REPORT_KINDS.includes(reportKind)) meta.reportKind = reportKind;
     if (RECORDING_SCENES.includes(recordingScene)) meta.recordingScene = recordingScene;
+    if (meta.report) setReportProvenance(meta, { report: meta.report, reportKind, generatedReportKind, generatedReportLanguage });
     if (source === 'system' && systemPcm === true) meta.systemPcm = true;
     if (diagnostics && typeof diagnostics === 'object') {
       meta.diagnostics = {
@@ -538,18 +573,36 @@ export function createRecordingStore(directory) {
 
     update(id, patch) {
       return change(id, (meta) => {
-        if (typeof patch.report === 'string' && patch.reportSource !== undefined) {
+        const writingReport = typeof patch.report === 'string';
+        if (writingReport && patch.expectedReportKind !== undefined && patch.expectedReportKind !== (meta.reportKind ?? null)) {
+          throw new StorageError(409, '报告模板已更改，请重新生成报告');
+        }
+        if (writingReport && patch.reportSource !== undefined) {
           if (patch.reportSource !== reportSource(meta) || reportPending(meta)) {
             throw new StorageError(409, '转写已更新，请重新生成报告');
           }
           meta.reportSource = patch.reportSource;
           delete meta.reportStale;
           delete meta.meetingReportStale;
-        } else if (typeof patch.report === 'string' && meta.meeting) {
+        } else if (writingReport && meta.meeting) {
           if (patch.meetingRevision === meta.meeting.revision) delete meta.meetingReportStale;
           else meta.meetingReportStale = true;
         }
-        if (REPORT_KINDS.includes(patch.reportKind)) meta.reportKind = patch.reportKind;
+        if (writingReport) {
+          setReportProvenance(meta, patch);
+          if (!patch.report) {
+            delete meta.reportSource;
+            delete meta.reportStale;
+            delete meta.meetingReportStale;
+          }
+        }
+        if (REPORT_KINDS.includes(patch.reportKind)) {
+          if (!writingReport && meta.report && !meta.generatedReportKind && !meta.legacyReportSelection) {
+            // Old archives only recorded the selection, so keep that baseline without guessing the generated template.
+            meta.legacyReportSelection = selectedReportKind(meta);
+          }
+          meta.reportKind = patch.reportKind;
+        }
         for (const key of ['translation', 'editedText', 'report']) {
           if (typeof patch[key] === 'string') meta[key] = patch[key].slice(0, 200_000);
         }
