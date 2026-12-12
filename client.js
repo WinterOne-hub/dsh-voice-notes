@@ -414,6 +414,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'update.checking': '正在检查更新…',
       'update.current': '已是最新版本',
       'update.currentVersion': '已是最新版本 v{version}',
+      'update.pendingRecovery': '还有 {n} 条录音待保存。安装更新可能使未保存的音频丢失。可取消并先在历史中重试保存。确定继续安装？',
       'update.available': '发现新版本 v{version}',
       'update.install': '一键更新',
       'update.installing': '正在下载、校验并安装更新…',
@@ -826,6 +827,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'update.checking': 'Checking for updates…',
       'update.current': 'Up to date',
       'update.currentVersion': 'Up to date · v{version}',
+      'update.pendingRecovery': '{n} recordings are awaiting save. Installing may discard unsaved audio. You can cancel and retry the saves in History. Install anyway?',
       'update.available': 'Version v{version} is available',
       'update.install': 'Update now',
       'update.installing': 'Downloading, verifying and installing the update…',
@@ -4925,6 +4927,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
       async function install() {
         if (busy || store.get().updating || view.state !== 'available' || !view.canInstall) return;
+        const pending = store.get().archiveRecoveries.length;
+        if (pending && !window.confirm(t('update.pendingRecovery', { n: pending }))) return;
         store.set({ updating: true });
         setView({ state: 'installing' });
         try {

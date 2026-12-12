@@ -375,6 +375,28 @@ test('manual update check visibly confirms the installed version when current', 
   assert.deepEqual(calls, [API + '/update', API + '/update?refresh=1']);
 });
 
+test('updating can be cancelled before unsaved recording audio is discarded', async (t) => {
+  const { call } = await fixture(t);
+  const messages = [];
+  const React = {
+    createElement(type, props, ...children) { return { type, props, children }; },
+    useState() { return [{ state: 'available', canInstall: true, version: '0.1.2' }, () => {}]; },
+    useEffect() {},
+  };
+  const { store, UpdateControl, translate } = await bootClient(t, call, {}, {
+    React,
+    fetch() { assert.fail('Cancelled update reached the installer'); },
+    confirm(message) { messages.push(message); return false; },
+  });
+  store.set({ archiveRecoveries: [{ id: 'fixture', saving: false }] });
+  const view = UpdateControl({ state: store.get(), t: translate });
+  const button = view.children.find((item) => item?.type === 'button');
+  await button.props.onClick();
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /1 条录音待保存/);
+  assert.equal(store.get().updating, false);
+});
+
 test('quiet audio keeps recording while missing frames stop and preserve the archive', { timeout: 3000 }, async (t) => {
   const { call, dataRoot } = await fixture(t);
   let now = 0, tick;
