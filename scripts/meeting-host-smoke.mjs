@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -163,6 +163,9 @@ initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
   assert.equal((await raw(path + '/audio', { headers: { range: 'bytes=0-8' } })).status, 206);
   await send(path, 'DELETE');
 } catch (error) {
+  for (const file of await readdir(root, { recursive: true })) {
+    if (file.endsWith('.log')) console.error(failSafe(file + '\n' + (await readFile(join(root, file), 'utf8')).slice(-5000)));
+  }
   console.error(failSafe(output.split('\n').filter((line) => /warn|error|voice-live/i.test(line)).slice(-12).join('\n')));
   throw error;
 } finally {
