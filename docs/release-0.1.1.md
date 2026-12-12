@@ -18,3 +18,6 @@ Long recordings still require full browser decoding. Resuming applies to imports
 
 本次覆盖更新 v0.1.1。已安装旧 v0.1.1 的用户需从本页下载新安装包，在 Harness 插件页重新安装。
 This replaces v0.1.1. Existing v0.1.1 installations need to download and reinstall the updated package from this page.
+
+验证说明：macOS 安装和数据保留验证通过；Windows 构建和单元测试通过。本次 Windows Host 集成检查启动超时，对照测试中的旧版也出现相同问题，仍待排查。
+Validation: macOS installation and archive retention passed, as did Windows builds and unit tests. The Windows Host integration check timed out at startup for both this update and the previous release and remains unresolved.

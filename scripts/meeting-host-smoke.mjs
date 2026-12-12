@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -58,11 +58,10 @@ initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
     runtime, profile, join(resources, 'runtime/primary-runtime')], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   for (const stream of [host.stderr, host.stdout]) stream.on('data', (data) => { output = (output + data).slice(-20_000); });
   const start = await new Promise((ready, fail) => {
-    const timer = setTimeout(() => fail(new Error('Desktop Host did not start: ' + failSafe(output.slice(-4000)))), 120_000);
+    const timer = setTimeout(() => fail(new Error('Desktop Host did not start')), 45_000);
     host.once('error', (error) => { clearTimeout(timer); fail(error); });
     host.once('exit', (code) => { clearTimeout(timer); fail(new Error(`Desktop Host exited: ${code}`)); });
     host.on('message', (message) => {
-      output += '\nHost event: ' + String(message.type); 
       if (message.type === 'ready') { clearTimeout(timer); ready(new URL(message.url)); }
       if (message.type === 'fatal') { clearTimeout(timer); fail(new Error(failSafe(message.message))); }
     });
@@ -163,9 +162,6 @@ initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
   assert.equal((await raw(path + '/audio', { headers: { range: 'bytes=0-8' } })).status, 206);
   await send(path, 'DELETE');
 } catch (error) {
-  for (const file of await readdir(root, { recursive: true })) {
-    if (file.endsWith('.log')) console.error(failSafe(file + '\n' + (await readFile(join(root, file), 'utf8')).slice(-5000)));
-  }
   console.error(failSafe(output.split('\n').filter((line) => /warn|error|voice-live/i.test(line)).slice(-12).join('\n')));
   throw error;
 } finally {
