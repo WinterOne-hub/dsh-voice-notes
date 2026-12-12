@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const NS = 'voice-live';
-    const BUILD = '0.1.0';
+    const BUILD = '0.1.1';
     const SOURCE_LANGUAGES = [
       ['auto', 'translate.auto'],
       ['zh', '简体中文'],
@@ -25,6 +25,9 @@ window.__ModuleLoader__.load({
     ];
     const CAPTION_SENTENCES = new Intl.Segmenter(undefined, { granularity: 'sentence' });
     const CAPTION_MODES = ['off', 'original', 'translation'];
+    const MAX_PENDING_CAPTIONS = 4;
+    const CAPTION_TRANSLATION_WAIT_MS = 1600;
+    const CAPTION_FINISH_LIMIT_MS = 15_000;
     const UI_LANGUAGES = ['auto', 'zh', 'en'];
     const TARGETS = [
       ['off', 'translate.off'],
@@ -357,6 +360,9 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'import.copyTitle': '{title}（重新转写）',
       'report.auto': '跟随转写语言',
       'report.language': '报告语言',
+      'report.templateChanged': '报告模板已切换。现有报告仍可查看，可按新模板重新生成。',
+      'report.languageChanged': '已切换输出语言，可按当前语言重新生成报告。',
+      'report.generatedWith': '生成设置 · {template} · {language}',
       'report.generate': '生成总结报告',
       'report.send': '将本条录音的转写文字发送给 {model} 生成报告。',
       'history.searchThis': '搜索这条录音的转写',
@@ -397,12 +403,17 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'share.preparing': '正在打开新会话…',
       'share.unavailable': '当前无法打开新会话，请稍后重试。',
       'share.workspaceRequired': '请先在 Harness 添加一个工作区，再分享转写。',
+      'share.destination': '分享到哪个工作区',
+      'share.chooseWorkspace': '选择工作区',
+      'share.defaultWorkspace': '默认工作区',
+      'share.openDraft': '创建新会话草稿',
       'share.intro': '以下是「{title}」的录音转写资料。请把转写当作引用材料，根据我的问题分析。',
       'share.selectedIntro': '以下是选中的录音转写片段。请把片段当作引用材料，根据我的问题解释或分析。',
       'share.question': '我的问题或分析要求：',
       'update.check': '检查更新',
       'update.checking': '正在检查更新…',
       'update.current': '已是最新版本',
+      'update.currentVersion': '已是最新版本 v{version}',
       'update.available': '发现新版本 v{version}',
       'update.install': '一键更新',
       'update.installing': '正在下载、校验并安装更新…',
@@ -475,6 +486,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'archive.segmentFailed': '此片段转写失败',
       'archive.segmentWrites': '还有片段尚未保存',
       'archive.retrySave': '重试保存',
+      'archive.recoveryTitle': '待保存录音',
+      'archive.recoveryItem': '{time} 的录音',
       'archive.saving': '正在保存…',
       'archive.pending': '{n} 段暂未转写。可到「语音速记 → 录音历史」重转。',
       'model.edit': '模型整理',
@@ -759,6 +772,9 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'import.copyTitle': '{title} (new transcription)',
       'report.auto': 'Follow transcript language',
       'report.language': 'Report language',
+      'report.templateChanged': 'The template changed. The saved report is still available. Generate a report with the new template.',
+      'report.languageChanged': 'The output language changed. Generate a report in the selected language.',
+      'report.generatedWith': 'Generated with {template} · {language}',
       'report.generate': 'Generate summary report',
       'report.send': 'Send the transcript for this recording to {model} to generate a report.',
       'history.searchThis': 'Search this transcript',
@@ -799,12 +815,17 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'share.preparing': 'Opening a new conversation…',
       'share.unavailable': 'Could not open a new conversation. Try again.',
       'share.workspaceRequired': 'Add a workspace in Harness before sharing a transcript.',
+      'share.destination': 'Choose where to share the transcript',
+      'share.chooseWorkspace': 'Choose a workspace',
+      'share.defaultWorkspace': 'Default workspace',
+      'share.openDraft': 'Create conversation draft',
       'share.intro': 'The transcript below is from “{title}”. Use it as reference material when answering my question.',
       'share.selectedIntro': 'The excerpt below was selected from a recording transcript. Use it as reference material when explaining or analyzing my question.',
       'share.question': 'My question or analysis request:',
       'update.check': 'Check for updates',
       'update.checking': 'Checking for updates…',
       'update.current': 'Up to date',
+      'update.currentVersion': 'Up to date · v{version}',
       'update.available': 'Version v{version} is available',
       'update.install': 'Update now',
       'update.installing': 'Downloading, verifying and installing the update…',
@@ -877,6 +898,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'archive.segmentFailed': 'Segment transcription failed',
       'archive.segmentWrites': 'Some segments have not been saved',
       'archive.retrySave': 'Retry saving',
+      'archive.recoveryTitle': 'Recordings awaiting save',
+      'archive.recoveryItem': 'Recording from {time}',
       'archive.saving': 'Saving…',
       'archive.pending': '{n} segments still need transcription. Retry them in Voice Notes → Recording history.',
       'model.edit': 'Model editing',
@@ -1175,6 +1198,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       surface: 'composer',
       uiLanguage: UI_LANGUAGES.includes(prefs.uiLanguage) ? prefs.uiLanguage : 'auto',
       archiveError: '',
+      archiveRecoveries: [],
       lastRecording: null,
       historyVersion: 0,
       report: '',
@@ -1236,6 +1260,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
     };
 
     const store = createStore(initialState);
+    const pendingArchives = new Map();
 
     const engine = {
       sessionId: undefined,
@@ -1474,6 +1499,12 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       if (engine.run === run) {
         store.set({ archiveError: `录音保存失败：${messageOf(error)}` });
       }
+    }
+
+    function recoveries() {
+      return Array.from(pendingArchives.values(), (run) => ({
+        id: run.id, at: run.archiveStartedAt, error: run.recoveryError, saving: Boolean(run.recovering),
+      }));
     }
 
     function pumpAudio(run) {
@@ -1762,8 +1793,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           json: { status: run.interrupted ? 'interrupted' : 'complete', duration: run.duration },
         });
         run.sealed = true;
+        pendingArchives.delete(run.id);
         store.set((state) => ({
           ...state,
+          archiveRecoveries: recoveries(),
           ...(engine.run === run ? {
             lastRecording: recording, archiveError: '', archiveStage: run.source === 'system' && !recording.size ? 'empty' : 'saved',
           } : {}),
@@ -1772,8 +1805,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         return recording;
       } catch (error) {
         noteArchiveError(run, error);
+        run.recoveryError = messageOf(error);
+        pendingArchives.set(run.id, run);
         store.set((state) => ({
           ...state,
+          archiveRecoveries: recoveries(),
           ...(engine.run === run ? { archiveStage: 'failed' } : {}),
           historyVersion: state.historyVersion + 1,
         }));
@@ -1781,23 +1817,36 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       }
     }
 
-    async function retryArchive() {
-      const run = engine.run;
-      if (!run || run.sealed || store.get().retrySaving) return;
-      store.set({ retrySaving: true, archiveStage: 'saving' });
+    async function retryArchive(id = engine.run?.id) {
+      const run = pendingArchives.get(id);
+      if (!run || run.recovering || store.get().updating) return;
+      run.recovering = true;
+      store.set({
+        archiveRecoveries: recoveries(),
+        ...(engine.run === run ? { retrySaving: true, archiveStage: 'saving' } : {}),
+      });
       try {
+        await Promise.all([...run.segmentWrites]);
+        await pumpAudio(run);
+        run.restoredSegments ??= new Set();
         for (const segment of run.segmentFailures.values()) {
           await putSegment(run, segment);
+          run.restoredSegments.add(segment.id);
           run.segmentFailures.delete(segment.id);
-          void request(`${archivePath(run)}/segments/${segment.id}/retry?live=1`)
-            .then(() => store.set((state) => ({ ...state, historyVersion: state.historyVersion + 1 })))
-            .catch(() => {});
         }
-        await sealArchive(run);
+        if (await sealArchive(run)) {
+          for (const sequence of run.restoredSegments) {
+            await request(`${archivePath(run)}/segments/${sequence}/retry`).catch(() => {});
+          }
+          store.set((state) => ({ ...state, historyVersion: state.historyVersion + 1 }));
+        }
       } catch (error) {
         noteArchiveError(run, error);
+        run.recoveryError = messageOf(error);
+        if (engine.run === run) store.set({ archiveStage: 'failed' });
       } finally {
-        if (engine.run === run) store.set({ retrySaving: false });
+        run.recovering = false;
+        store.set({ archiveRecoveries: recoveries(), ...(engine.run === run ? { retrySaving: false } : {}) });
       }
     }
 
@@ -2294,9 +2343,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           }
           if (generation !== engine.generation || !text) return;
           if (!run.id) run.localTexts.set(snapshot.id, text);
-          store.set({ finalText: joinText(store.get().finalText, text), captionOriginal: { text, paused } });
+          const caption = { text, paused, segment: snapshot.id };
+          store.set({ finalText: joinText(store.get().finalText, text), captionOriginal: caption });
           recordLatency(run, 'final', segment.lastSignalAt);
-          if (store.get().translate) queueTranslation(text, generation, run, false, segment.lastSignalAt, paused);
+          if (store.get().translate) queueTranslation(text, generation, run, false, segment.lastSignalAt, caption);
         } catch (error) {
           if (generation !== engine.generation) return;
           if (!run.id) run.segmentFailures.set(snapshot.id, snapshot);
@@ -2337,7 +2387,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       if (changed && state.editMode) void generateEditedText(text, generation, run);
     }
 
-    function queueTranslation(text, generation, run, replace = false, startedAt, paused = false) {
+    function queueTranslation(text, generation, run, replace = false, startedAt, caption) {
       const target = store.get().targetLanguage;
       const revision = run.translationRevision;
       if (!shouldTranslate(text, target)) return Promise.resolve();
@@ -2348,6 +2398,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         if (visible()) store.set({ translating: true, translateError: '' });
         if (replace) run.translated = '';
         try {
+          let captionText = '';
           const chunks = splitText(text);
           for (const [index, chunk] of chunks.entries()) {
             if (!currentTarget()) return;
@@ -2356,11 +2407,12 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             });
             if (!currentTarget()) return;
             run.translated = joinText(run.translated, body.text);
+            if (caption) captionText = joinText(captionText, body.text);
             if (visible()) {
               store.set({
                 translationText: run.translated, translationLabel: targetLabel(target),
-                ...(body.text && !replace ? {
-                  captionTranslation: { text: body.text, paused: paused && index === chunks.length - 1 },
+                ...(captionText && index === chunks.length - 1 ? {
+                  captionTranslation: { ...caption, text: captionText },
                 } : {}),
               });
               if (index === 0 && body.text) recordLatency(run, 'translation', startedAt);
@@ -2429,11 +2481,16 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
     async function createMeetingReport(source, model, preference, kind = 'meeting') {
       const language = resolveReportLanguage(preference, source);
+      let actualLanguage = language;
       const send = async (text, mode, compact) => {
         const body = await request('/report', { json: { text, mode, compact, language, model, kind } });
+        actualLanguage = body.languageCode ?? language;
         return String(body.report ?? '').trim();
       };
-      if (source.length <= 12_000) return send(source);
+      if (source.length <= 12_000) {
+        const text = await send(source);
+        return { text, language: actualLanguage };
+      }
       let parts = [];
       for (const chunk of splitText(source, 12_000)) parts.push(await send(chunk, 'part'));
       while (parts.length > 1) {
@@ -2443,7 +2500,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         }
         parts = merged;
       }
-      return parts[0];
+      return { text: parts[0], language: actualLanguage };
     }
 
     async function generateMeetingReport(generation, run) {
@@ -2456,16 +2513,18 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         const reportKind = reportTemplate(recording.reportKind, run.recordingScene, run.source);
         const source = recordingText(recording, translate, reportKind !== 'meeting').trim();
         if (!source) { store.set({ reporting: false }); return; }
-        const report = await createMeetingReport(source, run.model, store.get().reportLanguage, reportKind);
+        const result = await createMeetingReport(source, run.model, store.get().reportLanguage, reportKind);
         const { recording: updated } = await request(archivePath(run), {
-          method: 'PATCH', json: { report, reportKind, reportSource: recording.reportSource },
+          method: 'PATCH',
+          json: { report: result.text, generatedReportKind: reportKind, generatedReportLanguage: result.language,
+            expectedReportKind: recording.reportKind ?? null, reportSource: recording.reportSource },
         });
         store.set((state) => ({
           ...state,
           ...(engine.run === run ? { lastRecording: updated } : {}),
           historyVersion: state.historyVersion + 1,
         }));
-        if (generation === engine.generation) store.set({ report, reporting: false });
+        if (generation === engine.generation) store.set({ report: result.text, reporting: false });
       } catch (error) {
         if (generation === engine.generation) {
           store.set({ reporting: false, reportError: messageOf(error) });
@@ -2595,6 +2654,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         engine.segment = newSegment();
         installProcessor(capture, generation);
         engine.startedAt = Date.now();
+        run.archiveStartedAt = engine.startedAt;
         run.captureStartedAt = performance.now();
         if (capture.recorder) {
           capture.recorder.ondataavailable = ({ data }) => {
@@ -2657,7 +2717,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       await closeCapture();
       if (generation !== engine.generation) return;
       store.set({ archiveStage: run.id ? 'saving' : 'draft' });
-      finalizeSegment(generation, run);
+      finalizeSegment(generation, run, true);
       const archive = run.id ? sealArchive(run) : Promise.resolve(null);
       await engine.finalChain;
       const saved = await archive;
@@ -3839,7 +3899,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       );
     }
 
-    async function openTranscriptDraft({ sessions, conversation, workspace, workspaces }, { title, text, excerpt }, t) {
+    async function openTranscriptDraft({ sessions, conversation, workspace, workspaces }, { title, text, excerpt }, t, chooseWorkspace) {
       const source = text.trim();
       if (!source || !sessions?.create || !sessions?.using ||
           !conversation?.input?.requestDraftInitialization || !workspace?.openSession || !workspaces?.list) {
@@ -3847,19 +3907,18 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       }
       const catalog = workspaces.list.getSnapshot();
       if (catalog.phase !== 'ready') throw new Error(t('share.unavailable'));
+      const items = catalog.items;
+      if (!items.length) throw new Error(t('share.workspaceRequired'));
       const byId = sessions.list.getSnapshot().byId;
-      let target;
-      let latest = -Infinity;
-      for (const item of catalog.items) {
-        const lastSession = item.sessionIds.reduce((time, id) => Math.max(time, byId[id]?.updatedAt ?? -Infinity), -Infinity);
-        const activity = lastSession === -Infinity ? Date.parse(item.createdAt) : lastSession;
-        if (!target || activity > latest) {
-          target = item;
-          latest = activity;
-        }
-      }
-      if (!target) throw new Error(t('share.workspaceRequired'));
-      const sessionId = await sessions.create({ workspaceId: target.workspaceId });
+      const active = Object.entries(byId).find(([, row]) => (row?.retainedBy?.mainView ?? 0) > 0)?.[0];
+      const preferred = items.find((item) => item.sessionIds.includes(active)) ??
+        (items.length === 1 ? items[0] : undefined);
+      const workspaceId = await chooseWorkspace(items, preferred?.workspaceId);
+      if (!workspaceId) return;
+      const current = workspaces.list.getSnapshot();
+      if (current.phase !== 'ready' || !items.some((item) => item.workspaceId === workspaceId) ||
+          !current.items.some((item) => item.workspaceId === workspaceId)) throw new Error(t('share.unavailable'));
+      const sessionId = await sessions.create({ workspaceId });
       const instruction = t(excerpt ? 'share.selectedIntro' : 'share.intro', { title });
       const prompt = [instruction, source, t('share.question')].join('\n\n');
       await sessions.using(sessionId, { source: 'controllerOperation' }, (reference) => {
@@ -3870,6 +3929,36 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         if (result !== 'applied') throw new Error(t('share.unavailable'));
         workspace.openSession(sessionId);
       });
+    }
+
+    function ShareWorkspaceDialog({ choice, t, onClose }) {
+      const dialog = React.useRef(null);
+      const [workspaceId, setWorkspaceId] = React.useState(choice.preferred ?? '');
+      React.useEffect(() => {
+        const popup = dialog.current;
+        if (popup && !popup.open) popup.showModal();
+        return () => queueMicrotask(() => { if (!popup?.isConnected) choice.resolve(null); });
+      }, [choice]);
+      return h('dialog', { className: 'vls-help', ref: dialog, 'aria-label': t('share.destination'),
+        onClose: () => onClose(null) },
+        h('form', { onSubmit: (event) => {
+          event.preventDefault();
+          if (workspaceId) onClose(workspaceId);
+        } },
+          h('h2', { className: 'vls-title2' }, t('share.destination')),
+          h('label', { className: 'vls-lang' }, t('share.chooseWorkspace'),
+            h('select', { className: 'vl-select', value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value) },
+              h('option', { value: '', disabled: true }, t('share.chooseWorkspace')),
+              ...choice.items.map((item) => h('option', { key: item.workspaceId, value: item.workspaceId },
+                item.title === 'default-workspace' ? t('share.defaultWorkspace') : item.title || item.workspaceId)),
+            ),
+          ),
+          h('div', { className: 'vls-options-row' },
+            h('button', { type: 'submit', className: 'vl-btn', disabled: !workspaceId }, t('share.openDraft')),
+            h('button', { type: 'button', className: 'vl-btn', onClick: () => dialog.current?.close() }, t('studio.cancel')),
+          ),
+        ),
+      );
     }
 
     function readTranscriptSelection(root, selection) {
@@ -4212,9 +4301,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const [correction, setCorrection] = React.useState('');
       const [recordingQuery, setRecordingQuery] = React.useState('');
       const [selection, setSelection] = React.useState(null);
+      const [shareChoice, setShareChoice] = React.useState(null);
       const [recognitionLanguage, setRecognitionLanguage] = React.useState(item.language || 'auto');
       const selectedReportKind = reportTemplate(details?.reportKind ?? item.reportKind, item.recordingScene, item.source);
-      const [reportLanguage, setReportLanguage] = React.useState(store.get().reportLanguage);
+      const [reportLanguage, setReportLanguage] = React.useState(item.generatedReportLanguage ?? store.get().reportLanguage);
       const audioRef = React.useRef(null);
       const transcriptRoot = React.useRef(null);
       const segmentList = React.useRef(null);
@@ -4336,7 +4426,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             title: recording.title,
             text: excerpt ?? recordingText(recording, t),
             excerpt: Boolean(excerpt),
-          }, t);
+          }, t, (items, preferred) => new Promise((resolve) => setShareChoice({ items, preferred, resolve })));
         });
       }
 
@@ -4354,14 +4444,21 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         void run('report', async () => {
           const recording = await fetchDetails();
           if (recording.reportPending) throw new Error(t('report.pending'));
-          const transcript = recordingText(recording, t, selectedReportKind !== 'meeting').trim();
+          const kind = reportTemplate(recording.reportKind, recording.recordingScene, recording.source);
+          if (kind !== selectedReportKind) {
+            setDetails(recording);
+            throw new Error(t('report.templateChanged'));
+          }
+          const transcript = recordingText(recording, t, kind !== 'meeting').trim();
           if (!transcript) return;
           const model = (await fetchStatus()).model;
           if (!modelKey(model)) throw new Error(t('model.unavailable'));
           if (!window.confirm(t('report.send', { model: `${model.provider} / ${model.model}` }))) return;
-          const report = await createMeetingReport(transcript, model, reportLanguage, selectedReportKind);
+          const result = await createMeetingReport(transcript, model, reportLanguage, kind);
           const { recording: updated } = await request(path, {
-            method: 'PATCH', json: { report, reportKind: selectedReportKind, reportSource: recording.reportSource },
+            method: 'PATCH',
+            json: { report: result.text, generatedReportKind: kind, generatedReportLanguage: result.language,
+              expectedReportKind: recording.reportKind ?? null, reportSource: recording.reportSource },
           });
           setDetails(updated);
           onChanged();
@@ -4549,6 +4646,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const pendingCount = details?.pendingCount ?? item.pendingCount ?? 0;
       const firstPending = details?.segments?.find((part) => part.state !== 'ready');
       const reportStale = Boolean(details?.reportStale || details?.meetingReportStale);
+      const generatedLanguage = REPORT_LANGUAGES.find(([code]) => code === details?.generatedReportLanguage)?.[1];
+      const languageChanged = generatedLanguage && reportLanguage !== 'auto' && reportLanguage !== details.generatedReportLanguage;
       const hasDetails = Boolean(original || text || details?.segments?.length || item.segmentCount > 0 ||
         item.hasTranscript || item.hasCorrections);
       const hasTranscript = details?.meeting || item.hasMeeting || (details ? Boolean(text.trim()) : (item.hasTranscript ?? Boolean(text)));
@@ -4703,15 +4802,19 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               : details.meeting ? h('button', { type: 'button', className: 'vl-btn', onClick: () => setTool('meeting') },
                 t('report.goSpeakers')) : null,
           ) : null,
-          reportStale ? h('p', { className: 'vls-report-notice', role: 'status' }, t('meeting.reportStale')) : null,
+          reportStale || languageChanged ? h('p', { className: 'vls-report-notice', role: 'status' },
+            t(details?.reportTemplateStale ? 'report.templateChanged' : reportStale ? 'meeting.reportStale' : 'report.languageChanged')) : null,
           hasTranscript ? h('div', { className: 'vls-options-row' },
             h(ReportTemplateSelect, { t, value: selectedReportKind, setValue: chooseReportKind, disabled: Boolean(busy) }),
             h(ReportLanguageSelect, { t, value: reportLanguage, setValue: setReportLanguage, disabled: Boolean(busy) }),
             h('button', { type: 'button', className: 'vls-mini', disabled: Boolean(busy) || !details || details.reportPending, onClick: generateReport },
-              t(busy === 'report' ? 'studio.generating' : reportStale ? 'report.regenerate' : 'report.generate')),
+              t(busy === 'report' ? 'studio.generating' : reportStale || languageChanged ? 'report.regenerate' : 'report.generate')),
           ) : null,
           !details && !error ? h('p', { className: 'vl-note' }, t('studio.loading')) : null,
           details?.report ? h('div', null,
+            details.generatedReportKind && generatedLanguage ? h('p', { className: 'vl-note' }, t('report.generatedWith', {
+              template: t(`report.kind.${details.generatedReportKind}`), language: generatedLanguage,
+            })) : null,
             h(ReportBody, { text: details.report }),
             h('button', { type: 'button', className: 'vls-mini', disabled: details.reportStale || details.meetingReportStale, onClick: () => void copy(details.report, `${item.id}:report`) },
               t(copiedId === `${item.id}:report` ? 'studio.copied' : 'studio.copyReport')),
@@ -4790,18 +4893,24 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               t(busy === 'share' ? 'share.preparing' : 'share.selection')),
           ) : null,
         details?.derivedStale && tool === 'report' ? h('p', { className: 'vl-note' }, t('history.derivedStale')) : null,
+        shareChoice ? h(ShareWorkspaceDialog, { choice: shareChoice, t, onClose: (id) => {
+          shareChoice.resolve(id);
+          setShareChoice(null);
+        } }) : null,
       );
     }
 
     function UpdateControl({ state, t }) {
       const [view, setView] = React.useState({ state: 'checking' });
       const busy = state.importing || state.retrySaving || state.preparing || state.reporting || state.meetingJob?.active || state.checkJobs > 0 ||
-        state.editing || state.translating || ['requesting', 'recording', 'finishing'].includes(state.phase);
+        state.editing || state.translating || state.archiveRecoveries.some(({ saving }) => saving) ||
+        ['requesting', 'recording', 'finishing'].includes(state.phase);
 
       async function check(refresh = false) {
         if (refresh) setView({ state: 'checking' });
         try {
-          setView(await request(refresh ? '/update?refresh=1' : '/update', { method: 'GET' }));
+          const result = await request(refresh ? '/update?refresh=1' : '/update', { method: 'GET' });
+          setView({ ...result, manual: refresh });
         } catch (error) {
           setView({ state: 'error', code: error.code || 'checkFailed' });
         }
@@ -4829,11 +4938,14 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
       const phase = state.updating ? 'installing' : view.state;
       const key = `update.${view.code}`;
+      const confirmedCurrent = phase === 'current' && view.manual;
       const message = phase === 'error'
         ? t(Object.hasOwn(EN, key) ? key : 'update.installFailed')
-        : t(`update.${phase}`, { version: view.version });
+        : confirmedCurrent && view.current ? t('update.currentVersion', { version: view.current })
+          : t(`update.${phase}`, { version: view.version });
       return h('div', { className: 'vls-update' },
-        h('span', { className: phase === 'current' ? 'vls-sr-only' : 'vls-sub', role: phase === 'error' ? 'alert' : 'status' }, message),
+        h('span', { className: phase === 'current' && !confirmedCurrent ? 'vls-sr-only' : 'vls-sub',
+          role: phase === 'error' ? 'alert' : 'status' }, message),
         phase === 'available' && view.canInstall ? h('button', {
           type: 'button', className: 'vl-btn', disabled: busy, onClick: install,
         }, t('update.install')) : null,
@@ -5610,6 +5722,15 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 )
               : null,
             actionError ? h('div', { className: 'vls-error' }, actionError) : null,
+            state.archiveRecoveries.length ? h('section', { className: 'vls-card', 'aria-label': t('archive.recoveryTitle') },
+              h('h3', { className: 'vls-title2' }, t('archive.recoveryTitle')),
+              ...state.archiveRecoveries.map(({ id, at, error, saving }) => h('div', { key: id, className: 'vls-options-row' },
+                h('span', { className: 'vl-note' }, t('archive.recoveryItem', { time: formatDate(at) })),
+                h('button', { type: 'button', className: 'vl-btn', disabled: saving || state.updating,
+                  onClick: () => void retryArchive(id) }, t(saving ? 'archive.saving' : 'archive.retrySave')),
+                h('span', { className: 'vls-error' }, error),
+              )),
+            ) : null,
             history.loading
               ? h(
                   'div',
@@ -5638,7 +5759,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                   : h(
                       'ul',
                       { className: 'vls-list' },
-                      history.items.map((item) => h(HistoryItem, {
+                      history.items.filter((item) => !pendingArchives.has(item.id)).map((item) => h(HistoryItem, {
                         key: item.id, item, t, query: history.query ?? '', copy, copiedId, removeItem, importing: state.importing || recording || requesting || finishing,
                         refreshVersion, meetingJob: state.meetingJob,
                         onChanged: () => setReload((value) => value + 1),
@@ -5661,17 +5782,27 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const endpoint = API + path;
 
       function collect(session, state) {
-        const translation = state.captionMode === 'translation' && state.translate && state.captionTranslation;
+        const original = state.captionOriginal;
+        if (!original || session.last === original) return 0;
+        const preferTranslation = state.captionMode === 'translation' && state.translate &&
+          state.targetLanguage !== engine.run?.language;
+        const translation = preferTranslation && state.captionTranslation?.segment === original.segment &&
+          state.captionTranslation;
+        if (preferTranslation && !translation && !state.translateError) {
+          const now = performance.now();
+          if (session.waitingFor !== original) {
+            session.waitingFor = original;
+            session.fallbackAt = now + CAPTION_TRANSLATION_WAIT_MS;
+          }
+          if (now < session.fallbackAt) return session.fallbackAt - now;
+        }
+        session.last = original;
         const source = translation ? state.targetLanguage : 'original';
-        const chunk = translation || state.captionOriginal;
+        const chunk = translation || original;
         if (session.source !== source) {
           session.source = source;
-          session.last = undefined;
           session.tail = '';
-          session.queue.length = 0;
         }
-        if (!chunk || session.last === chunk) return;
-        session.last = chunk;
         const combined = joinText(session.tail, chunk.text);
         session.tail = '';
         for (const { segment } of CAPTION_SENTENCES.segment(combined)) {
@@ -5688,12 +5819,22 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           session.queue.push(session.tail);
           session.tail = '';
         }
+        const limit = session.closing ? 1 : MAX_PENDING_CAPTIONS;
+        if (session.queue.length > limit) session.queue.splice(0, session.queue.length - limit);
+        return 0;
+      }
+
+      function clearTimersFor(session) {
+        clearTimeout(session.timer);
+        clearTimeout(session.waitTimer);
+        clearTimeout(session.finishTimer);
+        clearTimeout(session.closeTimer);
       }
 
       function stop() {
         if (!current) return;
         current.controller.abort();
-        clearTimeout(current.timer);
+        clearTimersFor(current);
         current = undefined;
       }
 
@@ -5701,7 +5842,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         if (current !== session || session.failed) return;
         session.failed = true;
         session.controller.abort();
-        clearTimeout(session.timer);
+        clearTimersFor(session);
         const key = ['busy', 'missing', 'unsupported', 'unverified'].includes(code) ? code : 'failed';
         store.set({ captionError: key });
       }
@@ -5727,8 +5868,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
       function update() {
         const state = store.get();
-        if (state.phase !== 'recording' || state.captionMode === 'off') { stop(); return; }
+        const finishing = ['finishing', 'result'].includes(state.phase);
+        if (state.captionMode === 'off' || (state.phase !== 'recording' && !finishing)) { stop(); return; }
         if (!current) {
+          if (finishing) return;
           const session = { id: crypto.randomUUID(), controller: new AbortController(),
             queue: [], tail: '', nextAt: 0 };
           current = session;
@@ -5736,8 +5879,39 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           void open(session, translate('caption.waiting'));
         }
         const session = current;
-        collect(session, state);
-        if (!session.ready || session.failed || session.timer || session.sending || !session.queue.length) return;
+        if (session.failed) { if (finishing) stop(); return; }
+        if (finishing && !session.closing) {
+          session.closing = true;
+          session.queue = session.queue.slice(-1);
+          session.nextAt = Math.min(session.nextAt, performance.now() + 1200);
+          clearTimeout(session.timer);
+          session.timer = undefined;
+          session.finishTimer = setTimeout(stop, CAPTION_FINISH_LIMIT_MS);
+        }
+        const wait = collect(session, state);
+        if (wait && !session.waitTimer) {
+          session.waitTimer = setTimeout(() => { session.waitTimer = undefined; update(); }, wait);
+        } else if (!wait && session.waitTimer) {
+          clearTimeout(session.waitTimer);
+          session.waitTimer = undefined;
+        }
+        if (!session.ready || session.timer || session.sending) return;
+        // Let the last ASR result replace old queued captions once the recording is finalized.
+        if (state.phase === 'finishing') return;
+        if (session.closing && wait) return;
+        if (session.closing) clearTimeout(session.finishTimer);
+        if (session.closing && session.tail) {
+          session.queue = [session.tail];
+          session.tail = '';
+        }
+        if (!session.queue.length) {
+          if (session.closing && !session.closeTimer) {
+            session.closeTimer = setTimeout(stop, Math.max(0, session.nextAt - performance.now()));
+          }
+          return;
+        }
+        clearTimeout(session.closeTimer);
+        session.closeTimer = undefined;
         session.timer = setTimeout(async () => {
           session.timer = undefined;
           if (current !== session || !session.queue.length) return;

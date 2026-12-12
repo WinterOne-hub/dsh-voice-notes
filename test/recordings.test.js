@@ -195,7 +195,7 @@ test('failed segment can be retried and concurrent derived updates preserve the 
 async function bootClient(t, call, preferences = {}, runtime = {}) {
   const rawSource = await readFile(new URL('../client.js', import.meta.url), 'utf8');
   const source = rawSource.replace(/^    return \{\r?\n      inject: \['slots',/m, (registration) =>
-    '    globalThis.voice = { store, engine, begin, finish, finalizeSegment, ingestSamples, sendPartial, handleDictationShortcut, mountRecordingIndicator, mountDesktopCaptions, segmentAtTime, importAudio, importedMime, openTranscriptDraft, readTranscriptSelection, CheckGauge, MeetingCheck, MeetingInterpretation, translate };\n' + registration);
+    '    globalThis.voice = { store, engine, begin, finish, retryArchive, finalizeSegment, ingestSamples, sendPartial, handleDictationShortcut, mountRecordingIndicator, mountDesktopCaptions, segmentAtTime, importAudio, importedMime, openTranscriptDraft, readTranscriptSelection, CheckGauge, MeetingCheck, MeetingInterpretation, UpdateControl, translate };\n' + registration);
   assert.ok(source !== rawSource, 'The test harness must expose the client factory helpers');
   const methods = { connect() {}, disconnect() {} };
   const stream = { getTracks: () => [] };
@@ -273,12 +273,12 @@ function waitFor(store, predicate) {
   });
 }
 
-test('desktop captions show finished sentences in order and close when recording ends', { timeout: 5500 }, async (t) => {
+test('desktop captions keep the last finalized sentence visible after stopping', { timeout: 7000 }, async (t) => {
   const { call } = await fixture(t);
   const opened = Promise.withResolvers();
   const closed = Promise.withResolvers();
   const replies = [];
-  const displayed = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const displayed = Array.from({ length: 4 }, () => Promise.withResolvers());
   const { store, mountDesktopCaptions } = await bootClient(t, call, {}, {
     fetch(path, options) {
       assert.equal(path, API + '/desktop-captions');
@@ -310,8 +310,69 @@ test('desktop captions show finished sentences in order and close when recording
   assert.ok(replies.every(({ id }) => id === first.id));
   assert.ok(replies[1].at - replies[0].at >= 1100);
   store.set({ phase: 'finishing' });
+  store.set({ captionOriginal: { text: '积压一。积压二。积压三。积压四。积压五。录音末段', paused: true, segment: 2 } });
+  store.set({ phase: 'result' });
+  await displayed[3].promise;
+  assert.equal(replies[3].text, '录音末段');
   await closed.promise;
+  assert.ok(performance.now() - replies[3].at >= 1100);
   assert.equal(store.get().captionError, '');
+});
+
+test('desktop captions in translation mode fall back to the current segment when translation is late', { timeout: 4500 }, async (t) => {
+  const { call } = await fixture(t);
+  const first = Promise.withResolvers();
+  const next = Promise.withResolvers();
+  const { store, mountDesktopCaptions } = await bootClient(t, call, {}, {
+    fetch(_path, options) {
+      if (options.method === 'POST') return { ok: true, body: new ReadableStream({
+        start(stream) { options.signal.addEventListener('abort', () => stream.close()); },
+      }) };
+      const { text } = JSON.parse(options.body);
+      if (text === 'First translation.') first.resolve();
+      else next.resolve(text);
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  });
+  t.after(mountDesktopCaptions());
+  store.set({ phase: 'recording', captionMode: 'translation', translate: true, targetLanguage: 'en',
+    captionOriginal: { text: '第一句。', paused: true, segment: 0 },
+    captionTranslation: { text: 'First translation.', paused: true, segment: 0 } });
+  await first.promise;
+  store.set({ captionOriginal: { text: '后面一句。', paused: true, segment: 1 } });
+  assert.equal(await next.promise, '后面一句。');
+});
+
+test('manual update check visibly confirms the installed version when current', async (t) => {
+  const { call } = await fixture(t);
+  let view;
+  const effects = [];
+  const calls = [];
+  const React = {
+    createElement(type, props, ...children) { return { type, props, children }; },
+    useState(initial) { view ??= initial; return [view, (next) => { view = next; }]; },
+    useEffect(effect) { effects.push(effect); },
+  };
+  const { store, UpdateControl, translate } = await bootClient(t, call, {}, {
+    React,
+    fetch(path) {
+      calls.push(path);
+      return { ok: true, json: async () => ({ ok: true, state: 'current', current: '0.1.0' }) };
+    },
+  });
+  const render = () => UpdateControl({ state: store.get(), t: translate });
+  render();
+  effects[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  const passive = render();
+  assert.equal(passive.children[0].props.className, 'vls-sr-only');
+  const button = passive.children.find((item) => item?.type === 'button');
+  button.props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  const manual = render().children[0];
+  assert.equal(manual.props.className, 'vls-sub');
+  assert.match(manual.children[0], /0\.1\.0/);
+  assert.deepEqual(calls, [API + '/update', API + '/update?refresh=1']);
 });
 
 test('quiet audio keeps recording while missing frames stop and preserve the archive', { timeout: 3000 }, async (t) => {
@@ -419,6 +480,59 @@ test('client archives the audio and raw text without model editing when a later 
   assert.equal(saved.text, 'Raw model output');
   assert.equal(saved.segments[1].state, 'failed');
   assert.equal(saved.size, 8);
+});
+
+test('retrying an earlier archive preserves its audio and leaves the current recording alone', { timeout: 3000 }, async (t) => {
+  const { call } = await fixture(t);
+  let rejectChunks = true;
+  const resumeWrites = Promise.withResolvers();
+  const firstWrite = Promise.withResolvers();
+  const { engine, store, begin, finish, retryArchive } = await bootClient(t, call, {}, {
+    async fetch(path) {
+      if (!path.includes('/chunks/')) return;
+      if (rejectChunks) throw new Error('Temporary archive failure');
+      firstWrite.resolve();
+      await resumeWrites.promise;
+    },
+  });
+  t.after(resumeWrites.resolve);
+
+  await begin(null, undefined, false, 'studio');
+  const first = engine.run.id;
+  const recovery = () => store.get().archiveRecoveries.find((entry) => entry.id === first);
+  engine.capture.recorder.ondataavailable({ data: new Blob(['head']) });
+  await finish('stop');
+  assert.equal(store.get().archiveStage, 'failed');
+  assert.ok(recovery());
+
+  await begin(null, undefined, false, 'studio');
+  const second = engine.run.id;
+  assert.notEqual(second, first);
+  await retryArchive(first);
+  assert.match(recovery().error, /Temporary archive failure/);
+  assert.equal(store.get().archiveError, '');
+
+  rejectChunks = false;
+  const retries = [retryArchive(first), retryArchive(first)];
+  await firstWrite.promise;
+  assert.equal(recovery().saving, true);
+  assert.equal(store.get().retrySaving, false);
+  resumeWrites.resolve();
+  await Promise.all(retries);
+
+  const saved = await call(`${API}/recordings/${first}`);
+  assert.equal(saved.data.recording.status, 'complete');
+  const audio = await call(saved.data.recording.audioUrl);
+  assert.equal(audio.status, 200);
+  assert.deepEqual(audio.data, Buffer.from('headtail'));
+  assert.equal(recovery(), undefined);
+  assert.equal(engine.run.id, second);
+  assert.equal(store.get().phase, 'recording');
+  assert.equal(store.get().archiveStage, '');
+  assert.equal(store.get().archiveError, '');
+  assert.equal(store.get().lastRecording, null);
+  await finish('stop');
+  assert.deepEqual((await call(`${API}/recordings/${second}/audio`)).data, Buffer.from('tail'));
 });
 
 test('the recorder confirms a durable archive while transcription is still in flight', { timeout: 3000 }, async (t) => {
@@ -738,7 +852,25 @@ test('reports honor the selected output language without a standalone model ques
   assert.equal(state.modelCalls, 1);
 });
 
-test('transcript sharing creates a separate unsent draft and never overwrites an existing draft', async (t) => {
+test('the studio saves the template and language used to generate its report', { timeout: 3000 }, async (t) => {
+  const { call, model } = await fixture(t);
+  const { store, engine, begin, finish, ingestSamples } = await bootClient(t, call, {
+    reportMode: true, reportKind: 'lecture', reportLanguage: 'ja',
+    modelPermission: JSON.stringify([model.provider, model.model]),
+  });
+  await begin(null, undefined, false, 'studio');
+  ingestSamples(new Float32Array(16000).fill(0.1), engine.generation);
+  const path = API + '/recordings/' + engine.run.id;
+  await finish('stop');
+  await waitFor(store, (state) => Boolean(state.report || state.reportError));
+  assert.equal(store.get().reportError, '');
+  const { data: { recording } } = await call(path);
+  assert.equal(recording.generatedReportKind, 'lecture');
+  assert.equal(recording.generatedReportLanguage, 'ja');
+  assert.equal(recording.reportStale, false);
+});
+
+test('transcript sharing confirms the active workspace before creating an unsent draft', async (t) => {
   const { call, state } = await fixture(t);
   const { openTranscriptDraft } = await bootClient(t, call);
   const events = [];
@@ -746,9 +878,12 @@ test('transcript sharing creates a separate unsent draft and never overwrites an
   let draft = 'Earlier draft';
   const services = {
     sessions: {
-      list: { getSnapshot: () => ({ byId: { active: { updatedAt: 400 } } }) },
+      list: { getSnapshot: () => ({ byId: {
+        active: { updatedAt: 200, retainedBy: { mainView: 1 } },
+        recent: { updatedAt: 400, retainedBy: {} },
+      } }) },
       async create(options) {
-        assert.equal(options.workspaceId, 'recent-workspace');
+        assert.equal(options.workspaceId, 'active-workspace');
         assert.equal(options.sessionId, undefined);
         events.push('create');
         return 'fresh-session';
@@ -772,25 +907,37 @@ test('transcript sharing creates a separate unsent draft and never overwrites an
       events.push('open');
     } },
     workspaces: { list: { getSnapshot: () => ({ phase: 'ready', items: [
-      { workspaceId: 'older-workspace', createdAt: new Date(200).toISOString(), sessionIds: [] },
-      { workspaceId: 'recent-workspace', createdAt: new Date(100).toISOString(), sessionIds: ['active'] },
+      { workspaceId: 'active-workspace', createdAt: new Date(200).toISOString(), sessionIds: ['active'] },
+      { workspaceId: 'recent-workspace', createdAt: new Date(100).toISOString(), sessionIds: ['recent'] },
     ] }) } },
   };
   const tKey = (key, vars) => vars?.title ? `${key} ${vars.title}` : key;
+  const chooseWorkspace = (items, initial) => {
+    assert.equal(items.length, 2);
+    assert.equal(initial, 'active-workspace');
+    return initial;
+  };
   const noWorkspace = { ...services, workspaces: { list: { getSnapshot: () => ({ phase: 'ready', items: [] }) } } };
-  await assert.rejects(openTranscriptDraft(noWorkspace, { text: 'Selected line' }, tKey), /share.workspaceRequired/);
+  await assert.rejects(openTranscriptDraft(noWorkspace, { text: 'Selected line' }, tKey, chooseWorkspace), /share.workspaceRequired/);
+  await openTranscriptDraft(services, { text: 'Cancelled draft' }, tKey, () => null);
+  const noActive = { ...services, sessions: { ...services.sessions, list: { getSnapshot: () => ({ byId: {} }) } } };
+  await openTranscriptDraft(noActive, { text: 'Cancelled draft' }, tKey, (items, initial) => {
+    assert.equal(items.length, 2);
+    assert.equal(initial, undefined);
+    return null;
+  });
   assert.deepEqual(events, []);
-  await assert.rejects(openTranscriptDraft(services, { text: 'Selected line', title: 'Fixture title', excerpt: true }, tKey));
+  await assert.rejects(openTranscriptDraft(services, { text: 'Selected line', title: 'Fixture title', excerpt: true }, tKey, chooseWorkspace));
   assert.equal(draft, 'Earlier draft');
   assert.deepEqual(events, ['create']);
   draft = '';
-  await openTranscriptDraft(services, { text: 'Selected line', title: 'Fixture title', excerpt: true }, tKey);
+  await openTranscriptDraft(services, { text: 'Selected line', title: 'Fixture title', excerpt: true }, tKey, chooseWorkspace);
   assert.deepEqual(events, ['create', 'create', 'draft', 'open']);
   assert.match(draft, /Selected line/);
   assert.match(draft, /share.selectedIntro/);
   assert.equal(state.modelCalls, 0);
   draft = '';
-  await openTranscriptDraft(services, { text: 'Full transcript', title: 'Fixture title' }, tKey);
+  await openTranscriptDraft(services, { text: 'Full transcript', title: 'Fixture title' }, tKey, chooseWorkspace);
   assert.match(draft, /Full transcript/);
   assert.match(draft, /share.intro/);
 });

@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 import { CheckError, checkSource, checkView, checkBatches, parseLabels, newCheck } from './meeting-check.js';
 import { interpretationSource, parseInterpretation, newInterpretation, interpretationView, interpretationText } from './meeting-interpretation.js';
 import { join, resolve } from 'node:path';
-import { createRecordingStore, correctedTranscript, extensionFor, normalizeMime, recordingStatus, reportPending, reportSource, REPORT_KINDS, StorageError } from './storage.js';
+import { createRecordingStore, correctedTranscript, extensionFor, normalizeMime, recordingStatus, reportPending, reportSource, reportTemplateStale, REPORT_KINDS, TARGET_LANGUAGES, StorageError } from './storage.js';
 import { createUpdater, UpdateError } from './updater.js';
 import { createDesktopCaptions } from './desktop-captions.js';
 import { createMeetingEngine, formatMeeting, MeetingError, MEETING_SECONDS, MAX_SPEAKERS, PCM_RATE, planTurns } from './meeting.js';
@@ -261,24 +261,6 @@ function looksChinese(text) {
   return cjk > 0 && cjk >= latin * 0.4;
 }
 
-/** Languages offered by the translation selector. */
-const TARGET_LANGUAGES = {
-  en: 'English',
-  zh: '简体中文',
-  yue: '粤语',
-  ja: '日本語',
-  ko: '한국어',
-  fr: 'Français',
-  de: 'Deutsch',
-  es: 'Español',
-  pt: 'Português',
-  ru: 'Русский',
-  it: 'Italiano',
-  ar: 'العربية',
-  th: 'ไทย',
-  vi: 'Tiếng Việt',
-};
-
 /** Pick a translation direction when the client asks for automatic. */
 function resolveTarget(text, requested) {
   const code = String(requested ?? '').toLowerCase();
@@ -287,9 +269,11 @@ function resolveTarget(text, requested) {
 }
 
 function reportLanguage(requested, text) {
-  if (requested === 'Chinese' || requested === 'English') return requested;
-  if (Object.hasOwn(TARGET_LANGUAGES, requested)) return TARGET_LANGUAGES[requested];
-  return looksChinese(text) ? 'Chinese' : 'English';
+  if (typeof requested === 'string' && Object.hasOwn(TARGET_LANGUAGES, requested)) {
+    return { language: TARGET_LANGUAGES[requested], languageCode: requested };
+  }
+  const chinese = requested === 'Chinese' || (requested !== 'English' && looksChinese(text));
+  return chinese ? { language: 'Chinese', languageCode: 'zh' } : { language: 'English', languageCode: 'en' };
 }
 
 /** The archive contains private audio; refuse it to non-loopback clients. */
@@ -303,7 +287,7 @@ function isLoopback(address) {
 
 /** Public recording shape with the two same-origin media URLs. */
 function publicRecording(meta, summary = false, query = '') {
-  const { systemPcm, reportSource: savedReportSource, chunkCount, lastCaptureAt, customTitle, segments, correction, meeting, check, interpretation, ...recording } = meta;
+  const { systemPcm, reportSource: savedReportSource, legacyReportSelection, chunkCount, lastCaptureAt, customTitle, segments, correction, meeting, check, interpretation, ...recording } = meta;
   const pcmSeconds = Number(meta.diagnostics?.pcmSamples) > 0
     ? Number(meta.diagnostics.pcmSamples) / 16_000
     : 0;
@@ -312,6 +296,7 @@ function publicRecording(meta, summary = false, query = '') {
   const correctedText = correctedTranscript(meta);
   const term = query.trim().toLowerCase();
   const currentReportSource = summary ? undefined : reportSource(meta);
+  const templateStale = reportTemplateStale(meta);
   const audio = meta.audioFile || (segments && meta.size > 0);
   return {
     ...recording,
@@ -325,7 +310,8 @@ function publicRecording(meta, summary = false, query = '') {
     ...(!summary ? {
       reportSource: currentReportSource,
       reportPending: reportPending(meta),
-      reportStale: Boolean(meta.reportStale || (meta.report && savedReportSource && savedReportSource !== currentReportSource)),
+      reportTemplateStale: templateStale,
+      reportStale: Boolean(templateStale || meta.reportStale || (meta.report && savedReportSource && savedReportSource !== currentReportSource)),
     } : {}),
     hasCheck: Boolean(check),
     hasInterpretation: Boolean(interpretation),
@@ -736,6 +722,9 @@ export async function apply(ctx, config) {
         providerId: typeof body.providerId === 'string' ? body.providerId : '',
         title: typeof body.title === 'string' ? body.title : '',
         report: typeof body.report === 'string' ? body.report.slice(0, 200_000) : '',
+        reportKind: body.reportKind,
+        generatedReportKind: body.generatedReportKind,
+        generatedReportLanguage: body.generatedReportLanguage,
         diagnostics: body.diagnostics,
       });
       writeJson(res, 201, { ok: true, recording: publicRecording(meta) }, method);
@@ -1020,6 +1009,9 @@ export async function apply(ctx, config) {
           report: typeof body.report === 'string' ? body.report : undefined,
           reportSource: typeof body.reportSource === 'string' ? body.reportSource : undefined,
           reportKind: body.reportKind,
+          expectedReportKind: body.expectedReportKind,
+          generatedReportKind: body.generatedReportKind,
+          generatedReportLanguage: body.generatedReportLanguage,
           meetingRevision: Number.isSafeInteger(body.meetingRevision) ? body.meetingRevision : undefined,
         });
         writeJson(res, 200, { ok: true, recording: publicRecording(meta) }, method);
@@ -1144,7 +1136,7 @@ export async function apply(ctx, config) {
     if (!body.model) throw new HttpError(400, '请先确认本次使用的模型');
     const selection = translationModel(ctx, body.model);
     if (!llm || !selection) throw new HttpError(503, '当前没有可用的默认模型，无法生成会议报告');
-    const language = reportLanguage(body.language, text);
+    const { language, languageCode } = reportLanguage(body.language, text);
     const merging = body.mode === 'merge';
     const learning = body.kind === 'learning';
     if (body.kind !== undefined && !REPORT_KINDS.includes(body.kind)) throw new HttpError(400, '无效报告类型');
@@ -1196,7 +1188,7 @@ export async function apply(ctx, config) {
         .replace(/```\s*$/i, '')
         .trim();
       if (!cleaned) throw new Error('模型没有返回会议报告');
-      writeJson(res, 200, { ok: true, report: cleaned, language }, method);
+      writeJson(res, 200, { ok: true, report: cleaned, language, languageCode }, method);
     } finally {
       clearTimeout(timer);
     }
