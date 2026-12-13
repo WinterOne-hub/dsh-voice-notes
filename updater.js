@@ -10,7 +10,7 @@ const releaseDownloads = `https://github.com/${repository}/releases/download/`;
 const assetHosts = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 const stableTagPattern = /^v([0-9.]+)(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
-const cacheMs = 6 * 60 * 60_000;
+const cacheMs = 15 * 60_000;
 const retryMs = 60_000;
 const maxReleaseBytes = 256 * 1024;
 const maxPackageBytes = 4 * 1024 * 1024;
@@ -62,6 +62,13 @@ async function fetchBytes(fetcher, url, limit, redirectHosts = new Set()) {
         url = target;
         continue;
       }
+      if (!downloading && !response.ok) {
+        await response.body?.cancel();
+        if (response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')) {
+          throw new UpdateError('rateLimited');
+        }
+        throw new UpdateError(response.status >= 500 ? 'serviceUnavailable' : 'checkFailed');
+      }
       if (!response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
         await response.body?.cancel();
         break;
@@ -84,10 +91,21 @@ async function fetchBytes(fetcher, url, limit, redirectHosts = new Set()) {
 
 async function latestRelease(fetcher) {
   let release;
-  try {
-    release = JSON.parse(await fetchBytes(fetcher, releaseApi, maxReleaseBytes));
-  } catch {
-    throw new UpdateError('checkFailed');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      release = JSON.parse(await fetchBytes(fetcher, releaseApi, maxReleaseBytes));
+      break;
+    } catch (error) {
+      const timeout = error.name === 'TimeoutError' || error.cause?.code === 'UND_ERR_CONNECT_TIMEOUT';
+      const network = error instanceof TypeError || Boolean(error.cause?.code);
+      if (!attempt && (timeout || network || error.code === 'serviceUnavailable')) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
+      }
+      if (error instanceof UpdateError) throw error;
+      if (timeout) throw new UpdateError('checkTimeout');
+      throw new UpdateError(network ? 'network' : 'checkFailed');
+    }
   }
   const tag = release?.tag_name;
   const version = typeof tag === 'string' && tag.length <= 80 ? stableTagPattern.exec(tag)?.[1] : undefined;

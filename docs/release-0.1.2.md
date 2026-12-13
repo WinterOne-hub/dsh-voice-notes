@@ -1,3 +1,3 @@
-修复字幕关闭延迟和未完成转写时的分析问题。改进英文分句、校对预览及更新校验。
+修复 Harness 0.3.0-rc.1 下录音历史、语音状态和更新检查失败的问题。已安装原版 v0.1.2 的用户请手动重新安装。
 
-Fixed delayed caption closing and premature analysis. Improved English sentence splitting, corrected previews and update verification.
+Fixed recording history, speech status and update checks on Harness 0.3.0-rc.1. Reinstall manually if you already have v0.1.2.
