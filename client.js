@@ -423,6 +423,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'update.unsupported': '当前 Harness 配置暂不支持一键更新。',
       'update.incompatible': '新版本与当前 Harness 不兼容。',
       'update.changed': '发布版本已变化，请重新检查。',
+      'update.network': '无法连接 GitHub，请检查网络或代理。',
+      'update.checkTimeout': '连接 GitHub 超时，请稍后重试。',
+      'update.rateLimited': 'GitHub 请求已达限额，请稍后重试。',
+      'update.serviceUnavailable': 'GitHub 服务暂不可用。',
+      'update.hostUnavailable': '无法访问插件更新接口，请重启 Harness。',
       'update.checkFailed': '暂时无法检查更新，请稍后重试。',
       'update.downloadFailed': '安装包下载失败，请稍后重试。',
       'update.unverified': '安装包校验失败，更新已停止。',
@@ -849,6 +854,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'update.unsupported': 'One-click updates are unavailable in this Harness configuration.',
       'update.incompatible': 'The update is incompatible with this version of Harness.',
       'update.changed': 'The published version changed. Check again.',
+      'update.network': 'Cannot connect to GitHub. Check your network or proxy.',
+      'update.checkTimeout': 'GitHub request timed out. Try again later.',
+      'update.rateLimited': 'GitHub rate limit reached. Try again later.',
+      'update.serviceUnavailable': 'GitHub is temporarily unavailable.',
+      'update.hostUnavailable': 'Update endpoint unavailable. Restart Harness.',
       'update.checkFailed': 'Could not check for updates. Try again later.',
       'update.downloadFailed': 'Could not download the package. Try again later.',
       'update.unverified': 'Package verification failed. The update was stopped.',
@@ -5056,11 +5066,26 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           const result = await request(refresh ? '/update?refresh=1' : '/update', { method: 'GET' });
           setView({ ...result, manual: refresh });
         } catch (error) {
-          setView({ state: 'error', code: error.code || 'checkFailed' });
+          setView({ state: 'error', code: error.code || 'hostUnavailable' });
         }
       }
 
       React.useEffect(() => { void check(); }, []);
+      React.useEffect(() => {
+        if (busy || state.updating || !['current', 'error'].includes(view.state)) return;
+        if (view.state === 'error' && !['checkFailed', 'network', 'checkTimeout', 'serviceUnavailable', 'hostUnavailable', 'rateLimited'].includes(view.code)) return;
+        const retry = () => {
+          if (!document.hidden && navigator.onLine !== false && !store.get().updating) void check();
+        };
+        const timer = setInterval(retry, view.state === 'error' && view.code !== 'rateLimited' ? 60_000 : 15 * 60_000);
+        window.addEventListener('focus', retry);
+        window.addEventListener('online', retry);
+        return () => {
+          clearInterval(timer);
+          window.removeEventListener('focus', retry);
+          window.removeEventListener('online', retry);
+        };
+      }, [busy, state.updating, view.state, view.code]);
       React.useEffect(() => {
         if (view.state !== 'installing' || state.updating) return;
         const timer = setTimeout(() => void check(), 3_000);
@@ -5096,8 +5121,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           type: 'button', className: 'vl-btn', disabled: busy, onClick: install,
         }, t('update.install')) : null,
         phase === 'available' && busy && view.canInstall ? h('span', { className: 'vls-sub' }, t('update.busy')) : null,
-        phase === 'available' && !view.canInstall ? h(React.Fragment, null,
-          h('span', { className: 'vls-sub' }, t('update.unsupported')),
+        phase === 'error' || (phase === 'available' && !view.canInstall) ? h(React.Fragment, null,
+          phase === 'available' ? h('span', { className: 'vls-sub' }, t('update.unsupported')) : null,
           h('a', { className: 'vls-mini', href: 'https://github.com/WinterOne-hub/dsh-voice-notes/releases',
             target: '_blank', rel: 'noopener noreferrer' }, t('update.releases')),
         ) : null,

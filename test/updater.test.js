@@ -127,3 +127,16 @@ test('replacing an offered package requires another update check', async () => {
   current = { ...release, assets: [{ ...asset, digest: `sha256:${'0'.repeat(64)}` }] };
   await assert.rejects(updater.install(nextVersion), { code: 'changed' });
 });
+
+test('a temporary GitHub failure recovers, rate limits do not trigger immediate retries', async () => {
+  let calls = 0;
+  const updater = createUpdater({ getManager: () => null, fetcher: async () => {
+    calls++;
+    if (calls === 1) return new Response(null, { status: 503 });
+    if (calls === 2) return Response.json(release);
+    return new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+  } });
+  assert.equal((await updater.status()).state, 'available');
+  await assert.rejects(updater.status(true), { code: 'rateLimited' });
+  assert.equal(calls, 3);
+});

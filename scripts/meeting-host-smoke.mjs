@@ -57,6 +57,7 @@ await initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
   host = spawn(binary, ['--expose-internals', join(runtime,'node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js'),
     runtime, profile, join(resources, 'runtime/primary-runtime')], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   for (const stream of [host.stderr, host.stdout]) stream.on('data', (data) => { output = (output + data).slice(-20_000); });
+  const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
   const start = await new Promise((ready, fail) => {
     let phase = 'spawn';
     host.once('spawn', () => { phase = 'waiting for IPC'; });
@@ -66,7 +67,10 @@ await initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
     host.once('error', (error) => { clearTimeout(timer); fail(error); });
     host.once('exit', (code) => { clearTimeout(timer); fail(new Error(`Desktop Host exited: ${code}`)); });
     host.on('message', (message) => {
-      if (message.type === 'starting') phase = 'starting';
+      if (message.type === 'starting' && phase !== 'starting') {
+        phase = 'starting';
+        host.send({ type: 'desktop-auth', secret });
+      }
       if (message.type === 'ready') { clearTimeout(timer); ready(new URL(message.url)); }
       if (message.type === 'fatal') { clearTimeout(timer); fail(new Error(failSafe(message.message))); }
     });
@@ -74,8 +78,9 @@ await initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
   const url = (path) => new URL('/api/voice-live' + path, start);
   assert.equal((await fetch(url('/meeting-models'))).status, 401);
   assert.equal((await fetch(url('/system-audio'))).status, 401);
+  assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(start.hostname));
   const response = await fetch(start, { redirect: 'manual' });
-  const cookie = response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  const cookie = response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ') || `dsh-desktop-session=${secret}`;
   assert.ok(cookie);
   const raw = (path, init = {}) => fetch(url(path), { ...init, headers: { cookie, ...init.headers } });
   const json = async (path, init) => {

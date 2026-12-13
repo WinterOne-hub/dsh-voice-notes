@@ -2,7 +2,7 @@
 
 DeepSeek Harness 桌面插件，支持本地录音转写、说话人区分、会议纪要和转写检索。适用于 macOS（Apple Silicon）和 Windows x64。
 
-**v0.1.2：** [安装包和更新说明](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.2)。修复字幕关闭延迟和未完成转写时的分析问题。改进英文分句、校对预览及更新校验。
+**v0.1.2：** [安装包和更新说明](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.2)。修复 Harness 0.3.0-rc.1 下录音历史、语音状态和更新检查失败的问题。已安装原版 v0.1.2 的用户请手动重新安装。
 
 [中文](#安装和开发) · [English](#english) · [Releases](https://github.com/WinterOne-hub/dsh-voice-notes/releases)
 
@@ -94,7 +94,7 @@ v0.0.4 的另一项实验功能。在历史卡片打开「表达解读（潜台�
 
 ## English
 
-[Download v0.1.2 and release notes](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.2). Fixed delayed caption closing and premature analysis. Improved English sentence splitting, corrected previews and update verification.
+[Download v0.1.2 and release notes](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.2). Fixed recording history, speech status and update checks on Harness 0.3.0-rc.1. Reinstall manually if you already have v0.1.2.
 
 ### Computer audio (experimental)
 

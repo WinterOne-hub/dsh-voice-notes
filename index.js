@@ -47,7 +47,7 @@ const PROXY_HEADERS = [
 ];
 
 /** Services this plugin needs before it can serve requests. */
-export const inject = ['webServer', 'speechToText', 'connection', 'profileContext'];
+export const inject = ['webServer', 'speechToText', 'connection', 'connection.authentication', 'profileContext'];
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -402,7 +402,15 @@ export async function apply(ctx, config) {
     }
     const admission = connection.admit(req);
     if (admission.rejection) throw new HttpError(admission.rejection, '请在 Harness 桌面窗口中访问语音速记');
-    if (admission.peer !== connection.browserPeer) throw new HttpError(403, '此请求需要 Harness 桌面会话');
+    // Harness 0.3 authenticates the desktop session as a separate owner peer.
+    if (admission.peer === connection.browserPeer) return;
+    const cookies = (req.headers.cookie ?? '').split(';').map(part => part.trim())
+      .filter(part => part.startsWith('dsh-desktop-session='));
+    if (cookies.length === 1 && !req.headers.authorization && admission.peer?.principal?.kind === 'owner') {
+      const desktop = connection.admit({ headers: { host: listener.host, cookie: cookies[0] } });
+      if (!desktop.rejection && desktop.peer === admission.peer) return;
+    }
+    throw new HttpError(403, '此请求需要 Harness 桌面会话');
   }
 
   const handler = (run, capacity) => async (req, res) => {
