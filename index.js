@@ -47,7 +47,7 @@ const PROXY_HEADERS = [
 ];
 
 /** Services this plugin needs before it can serve requests. */
-export const inject = ['webServer', 'speechToText', 'connection', 'connection.authentication', 'profileContext'];
+export const inject = ['webServer', 'speechToText', 'connection', 'profileContext'];
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -356,6 +356,17 @@ async function within(capacity, work) {
 }
 
 export async function apply(ctx, config) {
+  // Harness 0.2.2-rc.5 uses browserPeer and lacks connection.authentication.
+  // Harness 0.3.0-rc.1 requires that service in the scope calling connection.admit.
+  // Select the scope before registering routes. Never retry a rejected session.
+  if (ctx.get('connection.authentication')) {
+    await ctx.inject([...inject, 'connection.authentication'], (scope) => registerRoutes(scope, config)).await();
+    return;
+  }
+  await registerRoutes(ctx, config);
+}
+
+async function registerRoutes(ctx, config) {
   const profile = ctx.get('profileContext');
   const connection = ctx.get('connection');
   if (profile?.name !== 'desktop' || typeof connection?.admit !== 'function' || !connection.browserPeer) {

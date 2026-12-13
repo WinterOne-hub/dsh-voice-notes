@@ -1,3 +1,3 @@
-修复 Harness 0.3.0-rc.1 下录音历史、语音状态和更新检查失败的问题。已安装原版 v0.1.2 的用户请手动重新安装。
+兼容新旧桌面会话认证。macOS 已验证 Harness 0.2.2-rc.5 和 0.3.0-rc.1 的录音历史、语音状态与更新检查。0.2.2-rc.3 未验证。已安装旧版 v0.1.2 请手动重装。
 
-Fixed recording history, speech status and update checks on Harness 0.3.0-rc.1. Reinstall manually if you already have v0.1.2.
+Supports both desktop authentication methods. Recording history, speech status and update checks tested on macOS with Harness 0.2.2-rc.5 and 0.3.0-rc.1. Version 0.2.2-rc.3 is untested. Reinstall manually if already on v0.1.2.
