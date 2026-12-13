@@ -118,3 +118,12 @@ test('a manual check makes a fresh request immediately after a failed check', as
   assert.equal((await updater.status(true)).state, 'available');
   assert.equal(checks, 2);
 });
+
+test('replacing an offered package requires another update check', async () => {
+  let current = release;
+  const updater = createUpdater({ isBusy: () => false, getManager: () => ({}),
+    fetcher: async () => Response.json(current) });
+  await updater.status();
+  current = { ...release, assets: [{ ...asset, digest: `sha256:${'0'.repeat(64)}` }] };
+  await assert.rejects(updater.install(nextVersion), { code: 'changed' });
+});

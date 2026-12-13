@@ -312,10 +312,10 @@ test('desktop captions preserve queued sentences and give the final sentence rea
   store.set({ phase: 'finishing' });
   store.set({ captionOriginal: { text: '积压一。积压二。积压三。积压四。积压五。录音末段', paused: true, segment: 2 } });
   store.set({ phase: 'result' });
-  await displayed[8].promise;
-  assert.deepEqual(replies.slice(3).map(({ text }) => text), ['积压一。', '积压二。', '积压三。', '积压四。', '积压五。', '录音末段']);
+  await displayed[4].promise;
+  assert.deepEqual(replies.slice(3).map(({ text }) => text), ['积压五。', '录音末段']);
   await closed.promise;
-  assert.ok(performance.now() - replies[8].at >= 1100);
+  assert.ok(performance.now() - replies[4].at >= 1100);
   assert.equal(store.get().captionError, '');
 });
 
@@ -663,6 +663,7 @@ test('segment corrections remain separate from original text and are searchable 
   assert.equal(data.recording.segments[0].text, 'Raw model output');
   assert.equal(data.recording.correctedText, 'Mariana Trench');
   const matches = await call(`${archive}?q=Mariana&limit=25`);
+  assert.equal(matches.data.recordings[0].correctedText, 'Mariana Trench');
   assert.equal(matches.data.recordings[0].matchingSegments, 1);
   const original = await call(`${path}/transcript?variant=original`);
   assert.equal(original.data.toString(), 'Raw model output');

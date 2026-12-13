@@ -335,7 +335,8 @@ function publicRecording(meta, summary = false, query = '') {
     downloadUrl: audio ? `${API}/recordings/${meta.id}/audio?download=1` : null,
     ...(summary ? {
       text: rawText.slice(0, 500),
-      hasMore: rawText.length > 500 || Boolean(recording.editedText || recording.translation || recording.report),
+      correctedText: correctedText?.slice(0, 500),
+      hasMore: (correctedText ?? rawText).length > 500 || rawText.length > 500 || Boolean(recording.editedText || recording.translation || recording.report),
       editedText: undefined,
       translation: undefined,
       report: undefined,

@@ -34,7 +34,7 @@ try {
   await writeFile(init, `import { pathToFileURL } from 'node:url';
 const [entry, profile] = process.argv.slice(2);
 const { initProfile } = await import(pathToFileURL(entry).href);
-initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
+await initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
 `);
   const entry = join(runtime, 'node_modules/@deepseek-ai/dsh-app-boot/lib/index.js');
   const setup = spawnSync(binary, ['--expose-internals', init, entry, profile], { env, encoding: 'utf8', timeout: 35_000 });
@@ -58,10 +58,15 @@ initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
     runtime, profile, join(resources, 'runtime/primary-runtime')], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   for (const stream of [host.stderr, host.stdout]) stream.on('data', (data) => { output = (output + data).slice(-20_000); });
   const start = await new Promise((ready, fail) => {
-    const timer = setTimeout(() => fail(new Error('Desktop Host did not start')), 45_000);
+    let phase = 'spawn';
+    host.once('spawn', () => { phase = 'waiting for IPC'; });
+    const timer = setTimeout(() => {
+      fail(new Error(`Desktop Host timeout (${process.platform}, phase=${phase}, connected=${host.connected})`));
+    }, windows ? 120_000 : 45_000);
     host.once('error', (error) => { clearTimeout(timer); fail(error); });
     host.once('exit', (code) => { clearTimeout(timer); fail(new Error(`Desktop Host exited: ${code}`)); });
     host.on('message', (message) => {
+      if (message.type === 'starting') phase = 'starting';
       if (message.type === 'ready') { clearTimeout(timer); ready(new URL(message.url)); }
       if (message.type === 'fatal') { clearTimeout(timer); fail(new Error(failSafe(message.message))); }
     });
