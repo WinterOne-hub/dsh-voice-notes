@@ -1,3 +1,5 @@
+import { interpretationSource } from '../meeting-interpretation.js';
+import { reportPending } from '../recording-state.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkSource, checkBatches, parseLabels, newCheck, checkView, countCharacters } from '../meeting-check.js';
@@ -52,4 +54,22 @@ test('uncertain coverage hides the gauge; compact text retains uncertainty and m
   const batches = checkBatches(source.units);
   assert.equal(batches.flat().length, source.units.length);
   assert.ok(batches.every((batch) => batch.length <= 40));
+});
+
+test('a partial import blocks all analyses until the last segment is processed', () => {
+  const meta = { status: 'interrupted', importProgress: { next: 1, total: 3 },
+    segments: [{ state: 'ready', text: '会议讨论项目计划。'.repeat(40) }] };
+  assert.equal(reportPending(meta), true);
+  assert.equal(checkSource(meta).state, 'pending');
+  assert.equal(interpretationSource(meta).state, 'pending');
+  meta.importProgress.next = 3;
+  assert.equal(checkSource(meta).state, 'ready');
+});
+
+test('English sentences preserve abbreviations, decimals and timestamps', () => {
+  const text = 'Dr. Li reported 3.14 units. We agreed. '.repeat(5);
+  const { units } = checkSource({ segments: [{ text, start: 12, state: 'ready' }] });
+  assert.equal(units.length, 10);
+  assert.equal(units.map(unit => unit.text).join(''), text);
+  assert.ok(units.every(unit => unit.start === 12));
 });

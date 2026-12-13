@@ -1,3 +1,6 @@
+import { recordingStatus, reportPending } from './recording-state.js';
+export { STALE_RECORDING_MS, recordingStatus, reportPending } from './recording-state.js';
+
 /**
  * Durable recording archive for the live voice plugin.
  *
@@ -72,15 +75,6 @@ function defaultTitle(text) {
   return `语音速记 ${stamp}`;
 }
 
-export const STALE_RECORDING_MS = 25_000;
-
-export function recordingStatus(meta, now = Date.now()) {
-  if (meta.status === 'recording' && now - meta.lastCaptureAt > STALE_RECORDING_MS) {
-    return 'interrupted';
-  }
-  return meta.status ?? 'complete';
-}
-
 function validateSequence(sequence) {
   if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence > 999_999_999) {
     throw new StorageError(400, '无效的分块编号');
@@ -140,13 +134,6 @@ export function reportSource(meta) {
     ])]
     : correctedTranscript(meta) ?? meta.text;
   return createHash('sha256').update(JSON.stringify(source ?? '')).digest('hex');
-}
-
-export function reportPending(meta) {
-  if (meta.importProgress?.next < meta.importProgress?.total || recordingStatus(meta) === 'recording') return true;
-  return meta.meeting
-    ? meta.meeting.turns.some((turn) => !String(turn.correction ?? turn.text ?? '').trim())
-    : Boolean(meta.segments?.some((part) => part.state !== 'ready'));
 }
 
 const windows = process.platform === 'win32';
@@ -427,20 +414,21 @@ export function createRecordingStore(directory) {
       }
       const items = [];
       const term = query.trim().toLowerCase();
-      for (const entry of entries) {
-        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      async function readEntry(entry) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) return;
         const id = entry.name.slice(0, -5);
-        if (!ID_PATTERN.test(id)) continue;
-        let meta;
+        if (!ID_PATTERN.test(id)) return;
         try {
-          meta = await readMeta(id);
+          const meta = await readMeta(id);
+          if (meta.segments && !meta.size && !meta.segments.length && recordingStatus(meta) !== 'recording') return;
+          if (!term || recordingMatch(meta, term)) items.push(meta);
         } catch (error) {
-          if (error instanceof StorageError && error.status === 404) continue;
-          throw error;
+          if (!(error instanceof StorageError && error.status === 404)) throw error;
         }
-        if (meta.segments && !meta.size && !meta.segments.length && recordingStatus(meta) !== 'recording') continue;
-        if (term && !recordingMatch(meta, term)) continue;
-        items.push(meta);
+      }
+      // Bound concurrent file handles even for large archives.
+      for (let i = 0; i < entries.length; i += 8) {
+        await Promise.all(entries.slice(i, i + 8).map(readEntry));
       }
       return items.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
     },

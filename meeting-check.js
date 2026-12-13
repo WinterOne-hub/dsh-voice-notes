@@ -1,3 +1,4 @@
+import { reportPending } from './recording-state.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 export class CheckError extends Error {
@@ -22,7 +23,9 @@ export function checkSource(meta) {
   const units = [];
   for (const [group, part] of parts.entries()) {
     const text = part.correction ?? part.text ?? '';
-    const sentences = text.match(/[^。！？!?\n]+[。！？!?\n]*|[。！？!?\n]+/gu) ?? [];
+    const lines = text.match(/[^。！？!?\n]+[。！？!?\n]*|[。！？!?\n]+/gu) ?? [];
+    // Keep decimals, initials and common abbreviations within their sentence.
+    const sentences = lines.flatMap(line => line.split(/(?<=\.)(?<!\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|e\.g|i\.e|[A-Z])\.)(?=\s)/u));
     for (const sentence of sentences) {
       // Bound model output size without dropping long or unpunctuated passages.
       const characters = [...sentence];
@@ -38,11 +41,8 @@ export function checkSource(meta) {
   }
   const chars = units.reduce((n, unit) => n + countCharacters(unit.text), 0);
   const hash = createHash('sha256').update(JSON.stringify(units)).digest('hex');
-  const pending = meta.meeting
-    ? meta.meeting.turns.some((part) => !countCharacters(part.correction ?? part.text ?? ''))
-    : meta.segments?.some((part) => part.state !== 'ready');
   const textLength = units.reduce((n, unit) => n + unit.text.length, 0);
-  const state = meta.status === 'recording' || pending ? 'pending' : chars < 200 ? 'short'
+  const state = reportPending(meta) ? 'pending' : chars < 200 ? 'short'
     : chars > 40_000 || textLength > 80_000 || units.length > 1000 ? 'tooLong' : 'ready';
   return { hash, chars, units, state, text: joinUnits(units) };
 }

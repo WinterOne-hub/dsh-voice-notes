@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-notes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "DeepSeek Harness 本地录音转写、电脑声音录制、学习笔记和会议分析 / Local transcription, computer audio, learning notes and meeting analysis for DeepSeek Harness.",
   "exports": {
@@ -12,6 +12,7 @@
   "files": [
     "index.js",
     "storage.js",
+    "recording-state.js",
     "meeting.js",
     "meeting-check.js",
     "meeting-interpretation.js",

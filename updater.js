@@ -134,6 +134,7 @@ export function createUpdater({ dataRoot, getManager, isBusy, fetcher = fetch })
   let checking;
   let installing = false;
   let installed;
+  let offered;
 
   async function check(force) {
     if (checking) return checking;
@@ -157,6 +158,7 @@ export function createUpdater({ dataRoot, getManager, isBusy, fetcher = fetch })
       if (installed) return { ...base, state: installed.state, version: installed.version };
       if (installing) return { ...base, state: 'installing' };
       const release = await check(force);
+      offered = release;
       return release
         ? { ...base, state: 'available', version: release.version, canInstall: Boolean(getManager()) }
         : { ...base, state: 'current' };
@@ -170,7 +172,9 @@ export function createUpdater({ dataRoot, getManager, isBusy, fetcher = fetch })
       installing = true;
       try {
         const release = await check(true);
-        if (release?.version !== version) throw new UpdateError('changed', 409);
+        if (release?.version !== version || (offered && offered.digest !== release.digest)) {
+          throw new UpdateError('changed', 409);
+        }
         let bytes;
         try {
           bytes = await fetchBytes(fetcher, release.url, release.size, assetHosts);

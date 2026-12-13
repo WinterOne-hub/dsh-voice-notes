@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const NS = 'voice-live';
-    const BUILD = '0.1.1';
+    const BUILD = '0.1.2';
     const SOURCE_LANGUAGES = [
       ['auto', 'translate.auto'],
       ['zh', '简体中文'],
@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
     const CAPTION_SENTENCES = new Intl.Segmenter(undefined, { granularity: 'sentence' });
     const CAPTION_MODES = ['off', 'original', 'translation'];
     const CAPTION_TRANSLATION_WAIT_MS = 1600;
-    const CAPTION_FINISH_LIMIT_MS = 15_000;
+    const CAPTION_FINISH_LIMIT_MS = 5_000;
     const UI_LANGUAGES = ['auto', 'zh', 'en'];
     const TARGETS = [
       ['off', 'translate.off'],
@@ -4405,7 +4405,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const path = `/recordings/${item.id}`;
       const itemMeetingJob = meetingJob?.id === item.id ? meetingJob : null;
       const original = details?.text ?? item.text;
-      const text = details?.correctedText ?? original;
+      const text = (details ?? item).correctedText ?? original;
       const shownQuery = recordingQuery.trim() || query;
       const term = shownQuery.trim().toLowerCase();
       const segmentMatches = (part) => Boolean(term &&
@@ -6054,11 +6054,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         // Wait for the final ASR result before draining captions after stopping.
         if (state.phase === 'finishing') return;
         if (session.closing && wait) return;
-        if (session.closing) clearTimeout(session.finishTimer);
         if (session.closing && session.tail) {
           session.queue.push(session.tail);
           session.tail = '';
         }
+        if (session.closing && session.queue.length > 2) session.queue = session.queue.slice(-2);
         if (!session.queue.length) {
           if (session.closing && !session.closeTimer) {
             session.closeTimer = setTimeout(stop, Math.max(0, session.nextAt - performance.now()));
@@ -6075,7 +6075,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           try {
             await request(path, { method: 'PATCH', json: { id: session.id, text }, timeout: 3000 });
             const dwell = Math.max(1200, Math.min(6200, 900 + Array.from(text).length * 52));
-            session.nextAt = performance.now() + dwell;
+            session.nextAt = performance.now() + (session.closing ? Math.min(dwell, 1600) : dwell);
           } catch (error) {
             fail(session, error.code);
           } finally {
