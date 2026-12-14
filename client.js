@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const NS = 'voice-live';
-    const BUILD = '0.1.2';
+    const BUILD = '0.1.3';
     const SOURCE_LANGUAGES = [
       ['auto', 'translate.auto'],
       ['zh', '简体中文'],
@@ -77,6 +77,12 @@ window.__ModuleLoader__.load({
     const MIN_SECONDS = 0.45;
     /** Cadence of interim recognition while the current slice grows. */
     const PARTIAL_MS = 1_300;
+    const LIVE_PARTIAL_MS = 700;
+
+    function liveSegmentSeconds(state) {
+      if (state.captionMode === 'off') return SEGMENT_SECONDS;
+      return state.captionMode === 'translation' && state.translate ? 5 : 10;
+    }
     const CHECKPOINT_MS = 5000;
     const QUIET_MS = 1800;
     const CAPTURE_TIMEOUT_MS = 10_000;
@@ -123,7 +129,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "caption.off": "关闭",
       "caption.original": "原文",
       "caption.translation": "译文优先",
-      "caption.waiting": "录音中 · 等待完整字幕…",
+      "caption.waiting": "录音中 · 等待语音…",
       "caption.hint": "选择原文或译文优先，即可在其他应用上方显示字幕。",
       "caption.failed": "桌面字幕未能打开或已中断，录音仍在继续。",
       "caption.missing": "当前安装包缺少桌面字幕组件。",
@@ -554,7 +560,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "caption.off": "Off",
       "caption.original": "Original",
       "caption.translation": "Prefer translation",
-      "caption.waiting": "Recording · Waiting for a complete caption…",
+      "caption.waiting": "Recording · Waiting for speech…",
       "caption.hint": "Choose Original or Prefer translation to show captions over other apps.",
       "caption.failed": "Desktop captions could not open or were interrupted. Recording continues.",
       "caption.missing": "This package is missing the desktop captions component.",
@@ -2259,15 +2265,16 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         engine.lastVoiceAt = now;
       }
       if (phase !== 'recording') return;
-      if (segment.count >= rate * SEGMENT_SECONDS) {
+      const state = store.get();
+      if (segment.count >= rate * liveSegmentSeconds(state)) {
         finalizeSegment(generation, engine.run);
         return;
       }
       if (
         (!run.skipDigitalSilence || segment.hasAudio) &&
         !engine.partialBusy &&
-        segment.count >= rate * 0.8 &&
-        now - engine.lastPartialAt >= PARTIAL_MS
+        segment.count >= rate * (state.captionMode === 'off' ? 0.8 : 0.55) &&
+        now - engine.lastPartialAt >= (state.captionMode === 'off' ? PARTIAL_MS : LIVE_PARTIAL_MS)
       ) {
         void sendPartial(generation);
       }
@@ -2338,7 +2345,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         const openSeconds = segment.count / rate;
         const paused = engine.hasSpeech && now - engine.lastVoiceAt >= RECORDING_SCENES[run.recordingScene].pauseMs &&
           openSeconds >= MIN_SECONDS;
-        if (openSeconds >= SEGMENT_SECONDS || paused) {
+        if (openSeconds >= liveSegmentSeconds(store.get()) || paused) {
           finalizeSegment(generation, run, paused);
         } else if (run.id && (!run.skipDigitalSilence || segment.hasAudio) && !run.checkpointBusy && openSeconds >= MIN_SECONDS && now - run.lastCheckpoint >= CHECKPOINT_MS) {
           run.checkpointBusy = true;
@@ -2386,7 +2393,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           engine.segment?.id === segId &&
           store.get().phase === 'recording'
         ) {
-          store.set({ partialText: text });
+          store.set({ partialText: text, partialSegment: segId });
           if (text && !segment.captionMeasured && firstSignalAt !== undefined) {
             segment.captionMeasured = true;
             recordLatency(engine.run, 'partial', firstSignalAt);
@@ -5971,10 +5978,28 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             session.tail = text;
           }
         }
-        if (chunk.paused && session.tail) {
+        if ((chunk.paused || source !== 'original') && session.tail) {
           session.queue.push(session.tail);
           session.tail = '';
         }
+      }
+
+      // Interim recognition revises the whole slice. Replace the live line
+      // rather than replaying earlier sentences when that slice is finalized.
+      function showLiveLine(session, segment, text) {
+        if (segment < session.liveSegment) return;
+        const sentences = Array.from(CAPTION_SENTENCES.segment(text));
+        const line = sentences.at(-1)?.segment.trim();
+        if (!line) return;
+        session.liveSegment = segment;
+        session.tail = '';
+        session.queue.length = 0;
+        if (line === session.displayed) return;
+        session.queue.push(line);
+        session.liveQueued = true;
+        clearTimeout(session.timer);
+        session.timer = undefined;
+        session.nextAt = Math.min(session.nextAt, performance.now() + 100);
       }
 
       function collect(session, state) {
@@ -5984,9 +6009,18 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           state.targetLanguage !== engine.run?.language ? state.targetLanguage : null;
         if (original && session.lastOriginal !== original) {
           session.lastOriginal = original;
-          session.pending.set(original.segment, { original, target, fallbackAt: now + CAPTION_TRANSLATION_WAIT_MS });
+          if (!target && original.segment <= session.liveSegment) {
+            showLiveLine(session, original.segment, original.text);
+          } else {
+            session.pending.set(original.segment, { original, target, fallbackAt: now + CAPTION_TRANSLATION_WAIT_MS });
+          }
           clearTimeout(session.closeTimer);
           session.closeTimer = undefined;
+        }
+        if (!target && !session.closing && state.partialText && Number.isInteger(state.partialSegment) &&
+            (session.partial !== state.partialText || session.liveSegment !== state.partialSegment)) {
+          session.partial = state.partialText;
+          showLiveLine(session, state.partialSegment, state.partialText);
         }
         const translation = state.captionTranslation;
         const waiting = translation && session.pending.get(translation.segment);
@@ -6054,7 +6088,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         if (!current) {
           if (finishing) return;
           const session = { id: crypto.randomUUID(), controller: new AbortController(),
-            generation: engine.generation, pending: new Map(), queue: [], tail: '', nextAt: 0 };
+            generation: engine.generation, liveSegment: -1, pending: new Map(), queue: [], tail: '', nextAt: 0 };
           current = session;
           if (state.captionError) store.set({ captionError: '' });
           void open(session, translate('caption.waiting'));
@@ -6096,11 +6130,16 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           session.timer = undefined;
           if (current !== session || !session.queue.length) return;
           const text = session.queue.shift().slice(0, 2000);
+          session.liveQueued = false;
+          session.displayed = text;
           session.sending = true;
           try {
             await request(path, { method: 'PATCH', json: { id: session.id, text }, timeout: 3000 });
-            const dwell = Math.max(1200, Math.min(6200, 900 + Array.from(text).length * 52));
-            session.nextAt = performance.now() + (session.closing ? Math.min(dwell, 1600) : dwell);
+            const dwell = Math.max(1200, Math.min(3200, 900 + Array.from(text).length * 52));
+            const readingTime = session.closing ? Math.min(dwell, 1600) : dwell;
+            // A newer preview may arrive while the native window acknowledges this one.
+            const delay = session.queue.length > 2 ? 650 : readingTime;
+            session.nextAt = performance.now() + (session.liveQueued ? 100 : delay);
           } catch (error) {
             fail(session, error.code);
           } finally {

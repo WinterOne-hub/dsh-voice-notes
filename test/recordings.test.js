@@ -273,7 +273,7 @@ function waitFor(store, predicate) {
   });
 }
 
-test('desktop captions preserve queued sentences and give the final sentence reading time', { timeout: 17000 }, async (t) => {
+async function captionFixture(t) {
   const { call } = await fixture(t);
   const opened = Promise.withResolvers();
   const closed = Promise.withResolvers();
@@ -296,10 +296,27 @@ test('desktop captions preserve queued sentences and give the final sentence rea
     },
   });
   t.after(mountDesktopCaptions());
+  return { store, replies, displayed, opened, closed };
+}
+
+test('live captions follow interim revisions without replaying the finalized slice', { timeout: 3000 }, async (t) => {
+  const { store, replies, displayed } = await captionFixture(t);
+  store.set({ phase: 'recording', captionMode: 'original', partialSegment: 0, partialText: '第一句' });
+  await displayed[0].promise;
+  store.set({ partialText: '第一句。下一句' });
+  await displayed[1].promise;
+  store.set({ partialText: '', captionOriginal: { segment: 0, text: '第一句。下一句。', paused: true } });
+  await displayed[2].promise;
+  assert.deepEqual(replies.map(item => item.text), ['第一句', '下一句', '下一句。']);
+  assert.ok(replies[2].at - replies[0].at < 1000);
+});
+
+test('desktop captions preserve queued sentences and give the final sentence reading time', { timeout: 17000 }, async (t) => {
+  const { store, replies, displayed, opened, closed } = await captionFixture(t);
   assert.equal(store.get().captionMode, 'off');
   store.set({ phase: 'recording', captionMode: 'original', partialText: '临时字幕。' });
   const first = await opened.promise;
-  assert.match(first.text, /等待完整字幕/);
+  assert.match(first.text, /等待语音/);
   store.set({ captionOriginal: { text: '第一句。第二句！最后', paused: false } });
   await displayed[0].promise;
   assert.equal(replies[0].text, '第一句。');
