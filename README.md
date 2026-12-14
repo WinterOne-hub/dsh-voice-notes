@@ -46,7 +46,7 @@ macOS 已验证 Harness 0.2.2-rc.5 和 0.3.0-rc.1，0.2.2-rc.3 未验证。Windo
 
 ## 桌面字幕
 
-工作台的「桌面字幕」可选择原文或译文优先。开始录音后打开置顶字幕条，拖动可调整位置，靠近边缘时吸附。点击减号折叠，点击加号恢复。字幕在定稿后按顺序逐句显示；译文延迟时显示对应原文。短句居中，长句自动换行。停止录音后显示完已排队的句子，再自动关闭。
+工作台的「桌面字幕」可选择原文或译文优先。开始录音后打开置顶字幕条，拖动可调整位置，靠近边缘时吸附。点击减号折叠，点击加号恢复。原文字幕随识别结果更新，定稿前文字可能变化。译文延迟时显示对应原文。短句居中，长句自动换行。停止录音后最多保留两句，5 秒内自动关闭。
 
 ## 多人会议
 
@@ -141,7 +141,7 @@ Choose the mode and audio source separately. The mode is saved with the recordin
 
 ### Desktop captions
 
-Choose Original or Prefer translation under Desktop captions. The caption bar opens over other apps during recording. Drag it to move or snap it to an edge. Use the minus and plus buttons to collapse and expand it. Finalized captions appear one sentence at a time. Text is centered and long sentences wrap. The bar closes when recording ends.
+Choose Original or Prefer translation under Desktop captions. The caption bar opens over other apps during recording. Drag it to move or snap it to an edge. Use the minus and plus buttons to collapse and expand it. Live text may change until finalized. When translation is delayed, the original text appears. Text is centered and long sentences wrap. After recording stops, the bar shows up to two remaining sentences and closes within five seconds.
 
 ### Multi-speaker meetings
 
