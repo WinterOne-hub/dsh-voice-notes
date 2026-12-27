@@ -13,7 +13,7 @@ import { pcmWaveHeader } from './pcm.js';
 import { constants } from 'node:fs';
 import { checkSource, CheckError } from './meeting-check.js';
 import { interpretationSource } from './meeting-interpretation.js';
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
@@ -453,6 +453,18 @@ export function createRecordingStore(directory) {
       });
     },
 
+    resumeImport(id) {
+      return change(id, (meta) => {
+        const progress = meta.importProgress;
+        if (!progress || progress.next >= progress.total || meta.size !== progress.expectedBytes ||
+            recordingStatus(meta) === 'recording') {
+          throw new StorageError(409, '导入正在进行或无法继续');
+        }
+        meta.status = 'recording';
+        meta.lastCaptureAt = Date.now();
+      });
+    },
+
     advanceImport(id, sequence, skipped) {
       validateSequence(sequence);
       return change(id, (meta) => {
@@ -676,9 +688,38 @@ export function createRecordingStore(directory) {
       });
     },
 
+    async cleanupEmpty(isBusy) {
+      let removed = 0;
+      for (const entry of await readdir(root, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+        const id = entry.name.slice(0, -5);
+        if (!ID_PATTERN.test(id)) continue;
+        await serialize(id, async () => {
+          const meta = await readMeta(id).catch(error => {
+            if (error.status !== 404) throw error;
+          });
+          if (!meta || isBusy(id) || meta.status !== 'interrupted' ||
+              !(meta.lastCaptureAt < Date.now() - 86400000) ||
+              meta.size !== 0 || meta.chunkCount !== 0 || meta.segments?.length !== 0 ||
+              meta.audioFile || meta.importProgress || meta.customTitle || meta.text || meta.correction ||
+              meta.translation || meta.editedText || meta.report || meta.meeting || meta.check || meta.interpretation) return;
+          // Only remove an empty part directory. Never recurse into orphaned audio.
+          try { await rmdir(partDir(id)); }
+          catch (error) {
+            if (['ENOTEMPTY', 'EEXIST', 'ENOTDIR'].includes(error.code)) return;
+            if (error.code !== 'ENOENT') throw error;
+          }
+          await rm(metaFile(id));
+          removed++;
+        });
+      }
+      return removed;
+    },
+
     remove(id) {
       return serialize(checkId(id), async () => {
         const meta = await readMeta(id);
+        if (recordingStatus(meta) === 'recording') throw new StorageError(409, '录音或导入正在进行');
         if (meta.audioFile) await rm(audioPath(meta), { force: true });
         if (meta.segments) await rm(partDir(id), { recursive: true, force: true });
         await rm(metaFile(id), { force: true });

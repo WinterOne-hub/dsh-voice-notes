@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import pkg from '../package.json' with { type: 'json' };
 import { apply } from '../index.js';
 import { planTurns, PCM_RATE } from '../meeting.js';
 import { checkSource } from '../meeting-check.js';
@@ -399,7 +400,7 @@ test('manual update check visibly confirms the installed version when current', 
     React,
     fetch(path) {
       calls.push(path);
-      return { ok: true, json: async () => ({ ok: true, state: 'current', current: '0.1.0' }) };
+      return { ok: true, json: async () => ({ ok: true, state: 'current', current: pkg.version }) };
     },
   });
   const render = () => UpdateControl({ state: store.get(), t: translate });
@@ -413,7 +414,7 @@ test('manual update check visibly confirms the installed version when current', 
   await new Promise((resolve) => setImmediate(resolve));
   const manual = render().children[0];
   assert.equal(manual.props.className, 'vls-sub');
-  assert.match(manual.children[0], /0\.1\.0/);
+  assert.ok(manual.children[0].includes(pkg.version));
   assert.deepEqual(calls, [API + '/update', API + '/update?refresh=1']);
 });
 
@@ -712,6 +713,7 @@ test('every voice endpoint requires the signed desktop browser session and rejec
     ['/open-state', 'GET'],
     ['/open', 'POST'],
     ['/update', 'GET'],
+    ['/cleanup', 'POST', { confirmed: true }],
     ['/meeting-models', 'GET'],
     ['/meeting-models', 'POST'],
     ['/meeting-models', 'PUT', wave()],
@@ -1757,4 +1759,75 @@ test('search result actions open the report independently of transcript expansio
   const opened = render();
   assert.ok(find(opened, (node) => node.type === 'section' && node.props['data-search-source'] === 'report'));
   assert.equal(find(opened, (node) => node.props?.['data-search-source'] === 'transcript'), undefined);
+});
+
+test('all sentences in a single preview survive revision and finalization', { timeout: 6000 }, async t => {
+  const { store, replies, displayed } = await captionFixture(t);
+  store.set({ phase: 'recording', captionMode: 'original', partialSegment: 0, partialText: '第一句。第二句。第三' });
+  await displayed[0].promise;
+  store.set({ partialText: '第一句。第二句。第三句' });
+  store.set({ partialText: '', captionOriginal: { segment: 0, text: '第一句。第二句。第三句。', paused: true } });
+  await displayed[2].promise;
+  assert.deepEqual(replies.map(row => row.text), ['第一句。', '第二句。', '第三句。']);
+});
+
+test('an unpunctuated original is visible immediately and can receive a late bilingual revision', { timeout: 4000 }, async t => {
+  const { store, replies, displayed } = await captionFixture(t);
+  store.set({ phase: 'recording', captionMode: 'bilingual', translate: true, targetLanguage: 'en',
+    captionOriginal: { segment: 0, text: '现在开始', paused: false } });
+  await displayed[0].promise;
+  assert.equal(replies[0].text, '现在开始');
+  await new Promise(resolve => setTimeout(resolve, 1650));
+  store.set({ captionTranslation: { segment: 0, target: 'en', text: 'Start now.' } });
+  await displayed[1].promise;
+  assert.equal(replies[1].text, '现在开始  ·  Start now.');
+});
+
+test('deletion is refused while recording, importing, or retrying a segment', async t => {
+  const { call, state } = await fixture(t);
+  const archive = API + '/recordings';
+  const { data: { recording } } = await call(archive + '/live', 'POST', {});
+  const path = archive + '/' + recording.id;
+  assert.equal((await call(path, 'DELETE')).status, 409);
+  assert.equal((await call(path + '/chunks/0?duration=1', 'PUT', Buffer.from('data'))).status, 200);
+  await call(path + '/segments/0?start=0&end=1', 'PUT', wave());
+  await call(path, 'PATCH', { status: 'complete' });
+  const wait = Promise.withResolvers();
+  state.wait = wait.promise;
+  t.after(() => wait.resolve());
+  const retry = call(path + '/segments/0/retry', 'POST');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await call(path, 'DELETE')).status, 409);
+  wait.resolve();
+  await retry;
+  assert.equal((await call(path, 'DELETE')).status, 200);
+  const imported = await call(archive + '/live', 'POST', { source: 'import', importProgress: { total: 1, expectedBytes: 4 } });
+  const item = archive + '/' + imported.data.recording.id;
+  await call(item + '/chunks/0?duration=1', 'PUT', Buffer.from('data'));
+  await call(item, 'PATCH', { status: 'interrupted' });
+  assert.equal((await call(item + '/resume', 'POST', {})).status, 200);
+  assert.equal((await call(item + '/resume', 'POST', {})).status, 409);
+  assert.equal((await call(item, 'DELETE')).status, 409);
+});
+
+test('cleanup requires confirmation and keeps orphaned audio, recent and nonempty recordings', async t => {
+  const { call, dataRoot } = await fixture(t);
+  const store = createRecordingStore(join(dataRoot, 'recordings'));
+  const entries = [];
+  for (let i = 0; i < 4; i++) {
+    const item = await store.save({ live: true, text: i === 3 ? 'keep' : '' });
+    entries.push(item.id);
+    const meta = await store.update(item.id, { status: 'interrupted' });
+    if (i !== 2) {
+      meta.lastCaptureAt = Date.now() - 90000000;
+      await writeFile(join(store.root, item.id + '.json'), JSON.stringify(meta));
+    }
+  }
+  await writeFile(join(store.root, entries[1] + '.parts', 'recovery.wav'), wave());
+  assert.equal((await call(API + '/cleanup', 'POST', {})).status, 400);
+  const clean = () => call(API + '/cleanup', 'POST', { confirmed: true });
+  assert.equal((await clean()).data.recordings, 1);
+  assert.equal((await clean()).data.recordings, 0);
+  await assert.rejects(store.get(entries[0]), { status: 404 });
+  for (const id of entries.slice(1)) assert.equal((await store.get(id)).id, id);
 });

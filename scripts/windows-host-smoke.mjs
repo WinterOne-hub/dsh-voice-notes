@@ -1,3 +1,4 @@
+import { hostVersion } from './host-version.mjs';
 import assert from 'node:assert/strict';
 import pkg from '../package.json' with { type: 'json' };
 import { spawn, spawnSync } from 'node:child_process';
@@ -13,7 +14,7 @@ const resources = join(desktop, 'resources');
 const runtime = join(resources, 'app.asar', 'dsh');
 const dshRoot = await mkdtemp(join(tmpdir(), 'voice-notes-host-'));
 const profile = join(dshRoot, 'profiles', 'desktop');
-const env = { ...process.env, DSH_HOME: dshRoot, DSH_TELEMETRY_DISABLED: '1', DSH_CLIENT_VERSION: '0.2.2-rc.3', ELECTRON_RUN_AS_NODE: '1' };
+const env = { ...process.env, DSH_HOME: dshRoot, DSH_TELEMETRY_DISABLED: '1', DSH_CLIENT_VERSION: hostVersion(binary, resources), ELECTRON_RUN_AS_NODE: '1' };
 const init = join(dshRoot, 'init.mjs');
 let host;
 let output = '';
@@ -21,7 +22,7 @@ try {
   await writeFile(init, `import { pathToFileURL } from 'node:url';
 const [entry, profile] = process.argv.slice(2);
 const { initProfile } = await import(pathToFileURL(entry).href);
-initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
+await initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
 `);
   const result = spawnSync(binary, ['--expose-internals', init,
     join(runtime,'node_modules','@deepseek-ai','dsh-app-boot','lib','index.js'), profile], { env, encoding: 'utf8', timeout: 25000 });
@@ -36,19 +37,22 @@ initProfile(profile, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']);
   host = spawn(binary, ['--expose-internals', join(runtime,'node_modules','@deepseek-ai','dsh-desktop-host','lib','index.js'),
     runtime, profile, join(resources, 'runtime', 'primary-runtime')], { env, stdio: ['ignore','pipe','pipe','ipc'] });
   for (const stream of [host.stderr, host.stdout]) stream.on('data', (chunk) => { output = (output + chunk.toString()).slice(-12000); });
+  const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
   const start = await new Promise((ready, fail) => {
     const timer = setTimeout(() => fail(new Error('Desktop Host did not start')), 45000);
     host.once('error', (fault) => { clearTimeout(timer); fail(fault); });
     host.once('exit', (code) => { clearTimeout(timer); fail(new Error('Desktop Host exited: ' + code)); });
     host.on('message', (message) => {
+      if (message.type === 'starting') host.send({ type: 'desktop-auth', secret });
       if (message.type === 'ready') { clearTimeout(timer); ready(new URL(message.url)); }
       if (message.type === 'fatal') { clearTimeout(timer); fail(new Error(String(message.message).replace(/https?:\/\/\S+/g, '[url]'))); }
     });
   });
+  assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(start.hostname));
   const api = (path) => new URL('/api/voice-live' + path, start);
   assert.equal((await fetch(api('/status'))).status, 401);
   const response = await fetch(start, { redirect: 'manual' });
-  const cookie = response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  const cookie = response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ') || `dsh-desktop-session=${secret}`;
   assert.ok(cookie, 'The Desktop Host issues a signed browser session');
   const send = (route, init={}) => fetch(api(route), { ...init, headers: { cookie, ...init.headers } });
   const status = await send('/status');

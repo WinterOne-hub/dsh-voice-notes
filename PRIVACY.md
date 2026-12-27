@@ -12,7 +12,7 @@
 
 v0.0.4 的「会议体检」和「表达解读（潜台词）」仅在逐次确认后调用界面所示模型。发送内容为预览中的完整转写及所填议题；会议体检可能分批重复发送全文，表达解读一次提供全文。不发送音频或说话人名称字段，但原话中的姓名、身份及其他敏感信息仍会包含在文字中；这不构成匿名化。可先校对敏感文字，再核对预览。模型的访问凭据由 Harness 管理，不写入分析结果或安装包。模型名称、分类理由及人工保留决定保存在同一条本机历史中，精简版由这些数据生成。会议体检保存分析原文副本；表达解读保存引文、相邻上下文和各项解释。删除录音时一并删除这些分析。取消或请求失败不会替换已保存的结果，已经发出的文字无法从模型服务撤回。导出的解读 TXT 含原话及相邻上下文，需单独管理。
 
-可在历史逐条删除录音。卸载保留录音、模型和更新缓存。导出文件、备份和已发出的聊天内容在各自位置管理。
+清理旧安装包时，插件在本机检查 Harness 配置中的安装路径和依赖引用。可在历史逐条删除录音。卸载保留录音、模型和更新缓存。导出文件、备份和已发出的聊天内容在各自位置管理。
 
 桌面字幕默认关闭。启用后，最近的字幕文字通过本机 Harness 传给原生窗口组件，仅供显示。关闭时清除窗口中的文字。
 
@@ -26,7 +26,7 @@ Microphone and imported audio are transcribed locally. Studio recordings, import
 
 Translation, editing and reports send transcript text to the selected model. Sharing creates an unsent Harness draft. Speaker model setup downloads from Hugging Face. Model setup and update checks access their download sources without sending audio, transcript text or personal API credentials.
 
-The archive is unencrypted. Access is restricted by macOS file permissions or Windows ACLs. The API requires an authenticated local Harness Desktop session. Update files are checked before installation. Uninstalling keeps the archive and caches; delete recordings from history.
+Installer cleanup checks local Harness package references on this device. The archive is unencrypted. Access is restricted by macOS file permissions or Windows ACLs. The API requires an authenticated local Harness Desktop session. Update files are checked before installation. Uninstalling keeps the archive and caches; delete recordings from history.
 
 Desktop captions are off by default. When enabled, the local Harness host passes recent caption text to the native window for display. Closing the window clears its text.
 

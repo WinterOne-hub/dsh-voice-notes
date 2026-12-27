@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const NS = 'voice-live';
-    const BUILD = '0.1.3';
+    const BUILD = '0.1.4';
     const SOURCE_LANGUAGES = [
       ['auto', 'translate.auto'],
       ['zh', '简体中文'],
@@ -24,8 +24,7 @@ window.__ModuleLoader__.load({
       ['ko', '한국어'],
     ];
     const CAPTION_SENTENCES = new Intl.Segmenter(undefined, { granularity: 'sentence' });
-    const CAPTION_MODES = ['off', 'original', 'translation'];
-    const CAPTION_TRANSLATION_WAIT_MS = 1600;
+    const CAPTION_MODES = ['off', 'original', 'translation', 'bilingual'];
     const CAPTION_FINISH_LIMIT_MS = 5_000;
     const UI_LANGUAGES = ['auto', 'zh', 'en'];
     const TARGETS = [
@@ -81,7 +80,7 @@ window.__ModuleLoader__.load({
 
     function liveSegmentSeconds(state) {
       if (state.captionMode === 'off') return SEGMENT_SECONDS;
-      return state.captionMode === 'translation' && state.translate ? 5 : 10;
+      return state.captionMode !== 'original' && state.translate ? 5 : 10;
     }
     const CHECKPOINT_MS = 5000;
     const QUIET_MS = 1800;
@@ -129,6 +128,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "caption.off": "关闭",
       "caption.original": "原文",
       "caption.translation": "译文优先",
+      "caption.bilingual": "双语",
+      "caption.selectTarget": "请在「翻译、整理和报告」选择译文语言。",
       "caption.waiting": "录音中 · 等待语音…",
       "caption.hint": "选择原文或译文优先，即可在其他应用上方显示字幕。",
       "caption.failed": "桌面字幕未能打开或已中断，录音仍在继续。",
@@ -391,6 +392,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'latency.enable': '测量工作台录音延迟',
       'latency.hint': '从工作台收到音频算起。字幕从片段首个有声采样块计时，转写和译文从最后一个有声采样块计时。数据只在本次界面显示。',
       'latency.partial': '首条临时字幕',
+      'latency.desktop': '桌面字幕接口确认',
       'latency.final': '正式转写',
       'latency.translation': '首段译文',
       'latency.value': '{label} · {n} 个样本 · 中位数 {p50} 毫秒 · P95 {p95} 毫秒',
@@ -415,6 +417,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'share.intro': '以下是「{title}」的录音转写资料。请把转写当作引用材料，根据我的问题分析。',
       'share.selectedIntro': '以下是选中的录音转写片段。请把片段当作引用材料，根据我的问题解释或分析。',
       'share.question': '我的问题或分析要求：',
+      'cleanup.action': '清理空记录和旧安装包',
+      'cleanup.confirm': '清理中断超过 24 小时且没有音频和文字的空记录，以及旧安装包？将保留在用版本和上一版。',
+      'cleanup.done': '已清理 {records} 条空记录和 {packages} 个旧安装包。',
+      'update.replaced': '同版本安装包已更换，请从发布页重新安装。',
+      'update.mismatch': '界面和服务版本不同，请重启 Harness 后重试。',
       'update.check': '检查更新',
       'update.checking': '正在检查更新…',
       'update.current': '已是最新版本',
@@ -560,6 +567,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "caption.off": "Off",
       "caption.original": "Original",
       "caption.translation": "Prefer translation",
+      "caption.bilingual": "Bilingual",
+      "caption.selectTarget": "Select a target language in Translation, editing and reports.",
       "caption.waiting": "Recording · Waiting for speech…",
       "caption.hint": "Choose Original or Prefer translation to show captions over other apps.",
       "caption.failed": "Desktop captions could not open or were interrupted. Recording continues.",
@@ -822,6 +831,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'latency.enable': 'Measure studio recording latency',
       'latency.hint': 'Timing starts when audio reaches the studio. The first caption uses the first audible buffer; the transcript and translation use the last audible buffer. Results are shown for this session only.',
       'latency.partial': 'First interim caption',
+      'latency.desktop': 'First desktop acknowledgement',
       'latency.final': 'Final transcript',
       'latency.translation': 'First translation',
       'latency.value': '{label} · n={n} · median {p50} ms · P95 {p95} ms',
@@ -848,6 +858,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'share.question': 'My question or analysis request:',
       'update.check': 'Check for updates',
       'update.checking': 'Checking for updates…',
+      'cleanup.action': 'Clean empty entries and old packages',
+      'cleanup.confirm': 'Remove empty recordings interrupted over 24 hours ago and old packages? Active packages and the previous version are kept.',
+      'cleanup.done': 'Removed {records} empty recordings and {packages} old packages.',
+      'update.replaced': 'This release was replaced. Reinstall from the release page.',
+      'update.mismatch': 'The interface and service versions differ. Restart Harness and try again.',
       'update.current': 'Up to date',
       'update.currentVersion': 'Up to date · v{version}',
       'update.pendingRecovery': '{n} recordings are awaiting save. Installing may discard unsaved audio. You can cancel and retry the saves in History. Install anyway?',
@@ -1776,11 +1791,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         }
         let audio;
         if (resume) {
-          ({ recording } = await request(archivePath(options), { method: 'GET', signal }));
-          const progress = recording.importProgress;
-          if (!progress || progress.next >= progress.total) return;
-          if (!recording.audioUrl || recording.size !== progress.expectedBytes) throw new Error(translate('import.incompleteAudio'));
+          // Claim the import before decoding, so a second window cannot resume or delete it.
+          ({ recording } = await request(archivePath(options) + '/resume', { json: {} }));
           audioSaved = true;
+          signal.throwIfAborted();
           const response = await fetch(recording.audioUrl, { cache: 'no-store', signal });
           if (!response.ok) throw new Error('HTTP ' + response.status);
           audio = await response.blob();
@@ -2273,6 +2287,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       if (
         (!run.skipDigitalSilence || segment.hasAudio) &&
         !engine.partialBusy &&
+        (engine.hasSpeech ? now - engine.lastVoiceAt < 900 : segment.hasAudio) &&
         segment.count >= rate * (state.captionMode === 'off' ? 0.8 : 0.55) &&
         now - engine.lastPartialAt >= (state.captionMode === 'off' ? PARTIAL_MS : LIVE_PARTIAL_MS)
       ) {
@@ -2393,7 +2408,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           engine.segment?.id === segId &&
           store.get().phase === 'recording'
         ) {
-          store.set({ partialText: text, partialSegment: segId });
+          store.set({ partialText: text, partialSegment: segId, partialStarted: firstSignalAt });
           if (text && !segment.captionMeasured && firstSignalAt !== undefined) {
             segment.captionMeasured = true;
             recordLatency(engine.run, 'partial', firstSignalAt);
@@ -2440,7 +2455,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           }
           if (generation !== engine.generation || !text) return;
           if (!run.id) run.localTexts.set(snapshot.id, text);
-          const caption = { text, paused, segment: snapshot.id };
+          const caption = { text, paused, segment: snapshot.id, started: segment.firstSignalAt };
           store.set({ finalText: joinText(store.get().finalText, text), captionOriginal: caption });
           recordLatency(run, 'final', segment.lastSignalAt);
           if (store.get().translate) queueTranslation(text, generation, run, false, segment.lastSignalAt, caption);
@@ -2732,7 +2747,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           model,
           sampleRate: capture.audio.sampleRate,
           latency: captureOptions.surface === 'studio' && captureOptions.measureLatency
-            ? { partial: [], final: [], translation: [] } : null,
+            ? { partial: [], desktop: [], final: [], translation: [] } : null,
           audioQueue: [],
           audioSequence: 0,
           segmentWrites: new Set(),
@@ -4789,6 +4804,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       }
 
       const active = item.status === 'recording';
+      const protectedItem = pendingArchives.has(item.id) || (importing && item.importProgress?.next < item.importProgress?.total);
       const pendingCount = details?.pendingCount ?? item.pendingCount ?? 0;
       const firstPending = details?.segments?.find((part) => part.state !== 'ready');
       const reportStale = Boolean(details?.reportStale || details?.meetingReportStale);
@@ -4845,7 +4861,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             h('span', { className: 'vls-item-title', title: currentTitle, 'data-search-source': 'title', tabIndex: -1 }, highlighted(currentTitle, query) || t('studio.noText')),
             h('button', { type: 'button', className: 'vls-mini', disabled: active || !!busy,
               onClick: () => { setTitle(currentTitle); setRename(true); } }, t('history.rename')),
-            h('button', { type: 'button', className: 'vls-mini', 'data-danger': 'true', disabled: active || !!busy,
+            h('button', { type: 'button', className: 'vls-mini', 'data-danger': 'true', disabled: active || protectedItem || !!busy,
               onClick: () => void removeItem(item) }, t('studio.delete')),
           ),
           Object.hasOwn(RECORDING_SCENES, item.recordingScene) ? h('span', null, t(`scene.${item.recordingScene}`)) : null,
@@ -5071,6 +5087,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         if (refresh) setView({ state: 'checking' });
         try {
           const result = await request(refresh ? '/update?refresh=1' : '/update', { method: 'GET' });
+          if (result.current && result.current !== BUILD && !['installed', 'restart'].includes(result.state)) {
+            setView({ state: 'error', code: 'mismatch' });
+            return;
+          }
           setView({ ...result, manual: refresh });
         } catch (error) {
           setView({ state: 'error', code: error.code || 'hostUnavailable' });
@@ -5139,7 +5159,28 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       );
     }
 
-    function StudioHelp({ t }) {
+    function CleanupControl({ t, disabled }) {
+      const [running, setRunning] = React.useState(false);
+      const [notice, setNotice] = React.useState('');
+      async function clean() {
+        if (running || disabled || !window.confirm(t('cleanup.confirm'))) return;
+        setRunning(true);
+        try {
+          const result = await request('/cleanup', { json: { confirmed: true } });
+          setNotice(t('cleanup.done', { records: result.recordings, packages: result.packages }));
+          if (result.recordings) store.set({ historyVersion: store.get().historyVersion + 1 });
+        } catch (error) {
+          setNotice(error.code === 'busy' ? t('update.busy') : messageOf(error));
+        } finally {
+          setRunning(false);
+        }
+      }
+      return h('div', { className: 'vls-options-row' },
+        h('button', { type: 'button', className: 'vls-mini', onClick: clean, disabled: disabled || running }, t('cleanup.action')),
+        notice ? h('span', { className: 'vl-note', role: 'status' }, notice) : null);
+    }
+
+    function StudioHelp({ t, disabled }) {
       const dialog = React.useRef(null);
       const trigger = React.useRef(null);
       return h(React.Fragment, null,
@@ -5159,6 +5200,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           ...['meeting', 'history', 'report', 'translation', 'privacy', 'troubleshoot'].map((topic) => h('details', { key: topic },
             h('summary', null, t(`help.${topic}`)),
             h('p', null, t(`help.${topic}Text`)),
+            topic === 'privacy' ? h(CleanupControl, { t, disabled }) : null,
           )),
         ),
       );
@@ -5684,7 +5726,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 h('option', { value: 'zh', lang: 'zh-CN' }, '简体中文'),
                 h('option', { value: 'en', lang: 'en' }, 'English'),
               ),
-              h(StudioHelp, { t }),
+              h(StudioHelp, { t, disabled: recording || requesting || finishing || state.importing || state.updating || state.archiveRecoveries.length > 0 }),
               modelText ? h('span', { className: 'vls-sub' }, modelText) : null,
               h('input', {
                 ref: importPicker, type: 'file', hidden: true, accept: '.mp3,.wav,.m4a,.flac,.ogg,.opus,.webm',
@@ -5762,7 +5804,9 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 } }, CAPTION_MODES.map((mode) =>
                   h('option', { key: mode, value: mode }, t(`caption.${mode}`)))),
               ),
-              state.captionError ? h('span', { className: 'vl-note', role: 'status' }, t(`caption.${state.captionError}`)) : state.captionMode === 'off' ? h('span', { className: 'vl-note' }, t('caption.hint')) : null,
+              state.captionError ? h('span', { className: 'vl-note', role: 'status' }, t(`caption.${state.captionError}`))
+                : state.captionMode === 'off' ? h('span', { className: 'vl-note' }, t('caption.hint'))
+                : state.captionMode !== 'original' && !state.translate ? h('span', { className: 'vl-note' }, t('caption.selectTarget')) : null,
             ),
             h('div', { className: 'vls-options-row' },
               h('label', { className: 'vls-lang' }, t('scene.label'),
@@ -5837,7 +5881,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               ),
               h('p', { className: 'vl-note' }, t('latency.hint')),
               (state.latency || engine.run?.latency) ? h('ul', { className: 'vl-note' },
-                ...['partial', 'final', 'translation'].map((kind) => {
+                ...['partial', 'desktop', 'final', 'translation'].map((kind) => {
                   const stats = state.latency?.[kind];
                   return h('li', { key: kind }, t(stats ? 'latency.value' : 'latency.empty',
                     { label: t(`latency.${kind}`), ...stats }));
@@ -5960,87 +6004,90 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const path = '/desktop-captions';
       const endpoint = API + path;
 
-      function enqueueSentences(session, chunk, source) {
-        if (session.source !== source) {
-          if (session.tail) session.queue.push(session.tail);
-          session.source = source;
-          session.tail = '';
-        }
-        const combined = joinText(session.tail, chunk.text);
-        session.tail = '';
-        for (const { segment } of CAPTION_SENTENCES.segment(combined)) {
-          const text = joinText(session.tail, segment);
-          const abbreviation = /\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs)\.$/i.test(text);
-          if (!abbreviation && /[。！？!?…．.][”’"')\]）】」』]*$/u.test(text)) {
-            session.queue.push(text);
-            session.tail = '';
-          } else {
-            session.tail = text;
-          }
-        }
-        if ((chunk.paused || source !== 'original') && session.tail) {
-          session.queue.push(session.tail);
-          session.tail = '';
-        }
+      function sentences(text) {
+        return Array.from(CAPTION_SENTENCES.segment(text), part => part.segment.trim()).filter(Boolean);
       }
 
-      // Interim recognition revises the whole slice. Replace the live line
-      // rather than replaying earlier sentences when that slice is finalized.
-      function showLiveLine(session, segment, text) {
-        if (segment < session.liveSegment) return;
-        const sentences = Array.from(CAPTION_SENTENCES.segment(text));
-        const line = sentences.at(-1)?.segment.trim();
-        if (!line) return;
-        session.liveSegment = segment;
-        session.tail = '';
-        session.queue.length = 0;
-        if (line === session.displayed) return;
-        session.queue.push(line);
-        session.liveQueued = true;
-        clearTimeout(session.timer);
-        session.timer = undefined;
-        session.nextAt = Math.min(session.nextAt, performance.now() + 100);
+      // A preview revises the entire slice. Keep every unseen sentence and
+      // replace only the sentence currently being read, never an older one.
+      function queueSlice(session, id, lines, started, translationOffset) {
+        const translated = translationOffset !== undefined;
+        const shown = session.displayed;
+        if (!lines.length || (shown && id < shown.id)) return;
+        const same = shown?.id === id;
+        if (translated && same && session.queue.some(row => row.id > id)) return;
+        session.queue = session.queue.filter(row => row.id !== id);
+        const start = same ? shown.index : 0;
+        const end = lines.length + (translationOffset ?? 0);
+        for (let index = start; index < end; index++) {
+          const text = lines[index - (translationOffset ?? 0)];
+          const revision = same && index === start;
+          if (revision && (text === shown.text ||
+              (!translated && index + 1 < lines.length && text.replace(/[。！？!?.]+$/u, '') === shown.text))) continue;
+          const advance = same && index === start + 1 && !/[。！？!?.…]$/u.test(shown.text);
+          session.queue.push({ id, index, text, started, immediate: revision || advance, revision });
+        }
+        session.queue.sort((a, b) => a.id - b.id || a.index - b.index);
+        if (session.queue[0]?.immediate || session.queue.length > 2) {
+          const delay = session.queue[0].immediate ? 100 : 650;
+          session.nextAt = Math.min(session.nextAt, performance.now() + delay);
+          clearTimeout(session.timer);
+          session.timer = undefined;
+        }
       }
 
       function collect(session, state) {
-        const now = performance.now();
         const original = state.captionOriginal;
-        const target = state.captionMode === 'translation' && state.translate &&
-          state.targetLanguage !== engine.run?.language ? state.targetLanguage : null;
         if (original && session.lastOriginal !== original) {
           session.lastOriginal = original;
-          if (!target && original.segment <= session.liveSegment) {
-            showLiveLine(session, original.segment, original.text);
-          } else {
-            session.pending.set(original.segment, { original, target, fallbackAt: now + CAPTION_TRANSLATION_WAIT_MS });
-          }
           clearTimeout(session.closeTimer);
           session.closeTimer = undefined;
+          if (Number.isInteger(original.segment)) {
+            queueSlice(session, original.segment, sentences(original.text), original.started);
+          } else {
+            // Older clients may send unnumbered fragments across a sentence boundary.
+            const lines = sentences(joinText(session.tail, original.text));
+            session.tail = '';
+            if (!original.paused && lines.length && !/[。！？!?.…]$/u.test(lines.at(-1))) {
+              session.tail = lines.pop();
+            }
+            queueSlice(session, session.legacyId++, lines);
+          }
         }
-        if (!target && !session.closing && state.partialText && Number.isInteger(state.partialSegment) &&
-            (session.partial !== state.partialText || session.liveSegment !== state.partialSegment)) {
+        if (!session.closing && state.partialText && Number.isInteger(state.partialSegment) &&
+            (session.partial !== state.partialText || session.partialId !== state.partialSegment)) {
           session.partial = state.partialText;
-          showLiveLine(session, state.partialSegment, state.partialText);
+          session.partialId = state.partialSegment;
+          queueSlice(session, state.partialSegment, sentences(state.partialText), state.partialStarted);
         }
         const translation = state.captionTranslation;
-        const waiting = translation && session.pending.get(translation.segment);
-        if (waiting && waiting.target === (translation.target ?? state.targetLanguage)) waiting.translation = translation;
-
-        for (const [id, item] of session.pending) {
-          const wantsTranslation = target && item.target === target;
-          const translated = wantsTranslation && item.translation;
-          if (wantsTranslation && !translated && !state.translateError && now < item.fallbackAt) {
-            return item.fallbackAt - now;
+        if (!translation || session.translation === translation) return;
+        session.translation = translation;
+        if (!state.translate || state.captionMode === 'original' ||
+            (translation.target && translation.target !== state.targetLanguage)) return;
+        const id = translation.segment;
+        const rows = session.queue.filter(row => row.id === id);
+        if (session.displayed?.id === id && !rows[0]?.revision) rows.unshift(session.displayed);
+        if (!rows.length) return;
+        const translated = sentences(translation.text);
+        const offset = rows[0].index;
+        // Translation may merge or split sentences. Pair by position only
+        // when the counts agree, otherwise present the remaining slice together.
+        const lines = [];
+        if (translated.length === offset + rows.length) {
+          for (const row of rows) {
+            const line = translated[row.index];
+            lines.push(state.captionMode === 'bilingual' ? row.text + '  ·  ' + line : line);
           }
-          enqueueSentences(session, translated || item.original, translated ? target : 'original');
-          session.pending.delete(id);
+        } else {
+          const source = rows.map(row => row.text).join(' ');
+          lines.push(state.captionMode === 'bilingual' ? source + '  ·  ' + translation.text : translation.text);
         }
-        return 0;
+        queueSlice(session, id, lines, rows[0].started, offset);
       }
 
       function clearTimersFor(session) {
         clearTimeout(session.timer);
-        clearTimeout(session.waitTimer);
         clearTimeout(session.finishTimer);
         clearTimeout(session.closeTimer);
       }
@@ -6088,7 +6135,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         if (!current) {
           if (finishing) return;
           const session = { id: crypto.randomUUID(), controller: new AbortController(),
-            generation: engine.generation, liveSegment: -1, pending: new Map(), queue: [], tail: '', nextAt: 0 };
+            generation: engine.generation, legacyId: 0, queue: [], tail: '', nextAt: 0 };
           current = session;
           if (state.captionError) store.set({ captionError: '' });
           void open(session, translate('caption.waiting'));
@@ -6102,19 +6149,12 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           session.timer = undefined;
           session.finishTimer = setTimeout(stop, CAPTION_FINISH_LIMIT_MS);
         }
-        const wait = collect(session, state);
-        if (wait && !session.waitTimer) {
-          session.waitTimer = setTimeout(() => { session.waitTimer = undefined; update(); }, wait);
-        } else if (!wait && session.waitTimer) {
-          clearTimeout(session.waitTimer);
-          session.waitTimer = undefined;
-        }
+        collect(session, state);
         if (!session.ready || session.timer || session.sending) return;
         // Wait for the final ASR result before draining captions after stopping.
         if (state.phase === 'finishing') return;
-        if (session.closing && wait) return;
         if (session.closing && session.tail) {
-          session.queue.push(session.tail);
+          queueSlice(session, session.legacyId++, [session.tail]);
           session.tail = '';
         }
         if (session.closing && session.queue.length > 2) session.queue = session.queue.slice(-2);
@@ -6129,17 +6169,22 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         session.timer = setTimeout(async () => {
           session.timer = undefined;
           if (current !== session || !session.queue.length) return;
-          const text = session.queue.shift().slice(0, 2000);
-          session.liveQueued = false;
-          session.displayed = text;
+          const row = session.queue.shift();
+          const text = row.text.slice(0, 2000);
+          session.displayed = row;
           session.sending = true;
           try {
             await request(path, { method: 'PATCH', json: { id: session.id, text }, timeout: 3000 });
+            if (current !== session) return;
+            if (engine.run?.latency && row.started !== undefined && session.measured !== row.id) {
+              session.measured = row.id;
+              recordLatency(engine.run, 'desktop', row.started);
+            }
             const dwell = Math.max(1200, Math.min(3200, 900 + Array.from(text).length * 52));
             const readingTime = session.closing ? Math.min(dwell, 1600) : dwell;
-            // A newer preview may arrive while the native window acknowledges this one.
+            // A newer preview may arrive while the bridge handles this one.
             const delay = session.queue.length > 2 ? 650 : readingTime;
-            session.nextAt = performance.now() + (session.liveQueued ? 100 : delay);
+            session.nextAt = performance.now() + (session.queue[0]?.immediate ? 100 : delay);
           } catch (error) {
             fail(session, error.code);
           } finally {

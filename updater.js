@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pkg from './package.json' with { type: 'json' };
 import { protectWindowsDirectory } from './windows-private-directory.js';
@@ -89,7 +89,7 @@ async function fetchBytes(fetcher, url, limit, redirectHosts = new Set()) {
   }
 }
 
-async function latestRelease(fetcher) {
+async function latestRelease(fetcher, dataRoot) {
   let release;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -112,11 +112,30 @@ async function latestRelease(fetcher) {
   if (!version || !versionPattern.test(version) || release.draft !== false || release.prerelease !== false) {
     throw new UpdateError('checkFailed');
   }
-  if (!isNewer(version, pkg.version)) return null;
+  const sameVersion = version === pkg.version;
+  if (!sameVersion && !isNewer(version, pkg.version)) return null;
   const name = `${pkg.name}-${version}.tgz`;
   const url = `${releaseDownloads}${encodeURIComponent(tag)}/${name}`;
   const assets = Array.isArray(release.assets) ? release.assets.filter((asset) => asset?.name === name) : [];
   const asset = assets[0];
+  if (sameVersion) {
+    // A version string alone cannot distinguish a replaced release. Only
+    // compare a digest for packages installed through our own verified cache.
+    if (!dataRoot || assets.length !== 1 || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) return null;
+    const manifest = join(dataRoot, '..', 'profiles', 'desktop', 'package.json');
+    let source;
+    try {
+      source = JSON.parse(await readFile(manifest, 'utf8')).dependencies?.[pkg.name];
+    } catch {
+      return null;
+    }
+    if (typeof source !== 'string' || !source.startsWith('file:')) return null;
+    const cached = cacheName.exec(source.split(/[\\/]/).at(-1));
+    if (cached?.[2] === version && asset.digest !== 'sha256:' + cached[1]) {
+      throw new UpdateError('replaced', 409);
+    }
+    return null;
+  }
   if (assets.length !== 1 || asset.state !== 'uploaded' ||
       ![url, `${releaseDownloads}${tag}/${name}`].includes(asset.browser_download_url) ||
       !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > maxPackageBytes ||
@@ -147,10 +166,61 @@ async function cachePackage(dataRoot, release, bytes) {
   return path;
 }
 
+const cacheName = /^([a-f0-9]{64})-dsh-voice-notes-(\d+\.\d+\.\d+)\.tgz$/;
+
+// Harness retains file: dependencies. If profile references cannot be checked,
+// leave the cache alone rather than breaking a later offline reinstall.
+async function cleanupPackages(dataRoot) {
+  const dir = join(dataRoot, 'updates');
+  const profiles = join(dataRoot, '..', 'profiles');
+  let references = '';
+  try {
+    if (!(await lstat(dir)).isDirectory() || !(await lstat(profiles)).isDirectory()) return 0;
+    const entries = await readdir(profiles, { withFileTypes: true });
+    if (!entries.some(entry => entry.isDirectory() && entry.name === 'desktop')) return 0;
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) return 0;
+      if (!entry.isDirectory() || entry.name === 'node_modules') continue;
+      for (const file of ['package.json', 'pnpm-lock.yaml']) {
+        const path = join(profiles, entry.name, file);
+        const info = await lstat(path).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (!info) continue;
+        if (!info.isFile() || info.size > 8 * 1024 * 1024) return 0;
+        references += await readFile(path, 'utf8');
+      }
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') return 0;
+    throw error;
+  }
+  if (!references.includes(pkg.name)) return 0;
+  const candidates = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const match = cacheName.exec(entry.name);
+    if (!match || !entry.isFile() || !isNewer(pkg.version, match[2])) continue;
+    const path = join(dir, entry.name);
+    const info = await lstat(path);
+    if (!info.isFile() || info.nlink !== 1 || info.size > maxPackageBytes) continue;
+    if (hash(await readFile(path)) !== match[1]) continue;
+    candidates.push({ path, name: entry.name, version: match[2], time: info.mtimeMs });
+  }
+  candidates.sort((a, b) => a.version === b.version ? b.time - a.time : isNewer(a.version, b.version) ? -1 : 1);
+  let removed = 0;
+  for (const item of candidates.slice(1)) {
+    if (references.includes(item.name)) continue;
+    await rm(item.path);
+    removed++;
+  }
+  return removed;
+}
+
 export function createUpdater({ dataRoot, getManager, isBusy, fetcher = fetch }) {
   let checked;
   let checking;
   let installing = false;
+  let cleaning = false;
   let installed;
   let offered;
 
@@ -160,7 +230,7 @@ export function createUpdater({ dataRoot, getManager, isBusy, fetcher = fetch })
       if (checked.error) throw checked.error;
       return checked.release;
     }
-    checking = latestRelease(fetcher).then((release) => {
+    checking = latestRelease(fetcher, dataRoot).then((release) => {
       checked = { at: Date.now(), release };
       return release;
     }, (error) => {
@@ -181,16 +251,28 @@ export function createUpdater({ dataRoot, getManager, isBusy, fetcher = fetch })
         ? { ...base, state: 'available', version: release.version, canInstall: Boolean(getManager()) }
         : { ...base, state: 'current' };
     },
+    async cleanup(cleanRecordings) {
+      if (installing || installed || cleaning || isBusy()) throw new UpdateError('busy', 409);
+      cleaning = true;
+      try {
+        const packages = await cleanupPackages(dataRoot);
+        const recordings = await cleanRecordings();
+        return { packages, recordings };
+      } finally {
+        cleaning = false;
+      }
+    },
     async install(version) {
       const manager = getManager();
       if (!manager) throw new UpdateError('unsupported', 409);
-      if (installing || isBusy()) throw new UpdateError('busy', 409);
+      if (installing || cleaning || isBusy()) throw new UpdateError('busy', 409);
       if (installed) return installed;
       if (!isNewer(version, pkg.version)) throw new UpdateError('changed', 409);
       installing = true;
       try {
+        const expected = offered;
         const release = await check(true);
-        if (release?.version !== version || (offered && offered.digest !== release.digest)) {
+        if (release?.version !== version || (expected && expected.digest !== release.digest)) {
           throw new UpdateError('changed', 409);
         }
         let bytes;
