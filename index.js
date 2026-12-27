@@ -686,6 +686,10 @@ async function registerRoutes(ctx, config) {
     }
   }
 
+  // A long ASR or model request can outlive the recording heartbeat.
+  const processing = new Map();
+  const isProcessing = id => processing.has(id) || systemAudio.isRecording(id);
+
   const recordingsHandler = handler(async (req, res, method) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const base = `${API}/recordings`;
@@ -773,6 +777,32 @@ async function registerRoutes(ctx, config) {
     }
 
     const id = rest[0];
+    if (method === 'DELETE' && rest.length === 1) {
+      if (isProcessing(id)) throw new StorageError(409, '录音正在处理');
+      await recordings.remove(id);
+      writeJson(res, 200, { ok: true }, method);
+      return;
+    }
+    const writing = ['POST', 'PUT', 'PATCH'].includes(method);
+    if (writing) processing.set(id, (processing.get(id) ?? 0) + 1);
+    try {
+      await handleRecording(req, res, method, url, rest, id);
+    } finally {
+      if (writing) {
+        const remaining = processing.get(id) - 1;
+        if (remaining) processing.set(id, remaining);
+        else processing.delete(id);
+      }
+    }
+  });
+
+  async function handleRecording(req, res, method, url, rest, id) {
+    if (rest.length === 2 && rest[1] === 'resume' && method === 'POST') {
+      await readJson(req, 256);
+      const recording = await recordings.resumeImport(id);
+      writeJson(res, 200, { ok: true, recording: publicRecording(recording) }, method);
+      return;
+    }
     if (rest.length === 2 && rest[1] === 'interpretation') {
       if (method === 'GET') {
         const meta = await recordings.get(id);
@@ -1048,11 +1078,6 @@ async function registerRoutes(ctx, config) {
         writeJson(res, 200, { ok: true, recording: publicRecording(meta) }, method);
         return;
       }
-      if (method === 'DELETE') {
-        await recordings.remove(id);
-        writeJson(res, 200, { ok: true }, method);
-        return;
-      }
       throw new HttpError(405, '不支持的方法');
     }
 
@@ -1106,7 +1131,7 @@ async function registerRoutes(ctx, config) {
     }
 
     throw new HttpError(404, '未知的录音接口');
-  });
+  }
 
   const normalize = handler(async (req, res, method) => {
     if (method !== 'POST') throw new HttpError(405, '只支持 POST');
@@ -1248,6 +1273,14 @@ async function registerRoutes(ctx, config) {
     writeJson(res, 200, { ok: true, nonce: openNonce, open: openNonce > since }, method);
   });
 
+  const cleanup = handler(async (req, res, method) => {
+    if (method !== 'POST') throw new HttpError(405, '只支持 POST');
+    const { confirmed } = await readJson(req, 256);
+    if (confirmed !== true) throw new HttpError(400, '请先确认清理');
+    const result = await updater.cleanup(() => recordings.cleanupEmpty(isProcessing));
+    writeJson(res, 200, { ok: true, ...result }, method);
+  });
+
   const update = handler(async (req, res, method) => {
     if (method === 'GET' || method === 'HEAD') {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -1308,6 +1341,7 @@ async function registerRoutes(ctx, config) {
     ['/open', open],
     ['/open-state', openState],
     ['/update', update],
+    ['/cleanup', cleanup],
     ['/prepare', prepare],
     ['/cancel', cancel],
     ['/transcribe', transcribe],

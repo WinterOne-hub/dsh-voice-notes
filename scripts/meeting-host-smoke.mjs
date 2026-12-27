@@ -1,3 +1,4 @@
+import { hostVersion } from './host-version.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -16,7 +17,7 @@ const root = await mkdtemp(join(tmpdir(), 'voice-notes-meeting-'));
 const profile = join(root, 'profiles', 'desktop');
 const env = {
   ...process.env, DSH_HOME: root, XDG_CACHE_HOME: join(root, 'cache'), XDG_STATE_HOME: join(root, 'state'),
-  DSH_TELEMETRY_DISABLED: '1', DSH_CLIENT_VERSION: '0.2.2-rc.3', ELECTRON_RUN_AS_NODE: '1',
+  DSH_TELEMETRY_DISABLED: '1', DSH_CLIENT_VERSION: hostVersion(binary, resources), ELECTRON_RUN_AS_NODE: '1',
 };
 const init = join(root, 'init.mjs');
 let host, output = '';

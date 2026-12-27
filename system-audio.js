@@ -228,5 +228,6 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
     endProcess(current, 'disconnected');
     await current.done;
   }
-  return { status, busy, start, stream, stop, snapshot: (id) => snapshot(get(id)), dispose };
+  const isRecording = id => Boolean(current?.active && current.recording.id === id);
+  return { status, busy, isRecording, start, stream, stop, snapshot: (id) => snapshot(get(id)), dispose };
 }

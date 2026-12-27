@@ -21,7 +21,9 @@ export function createDesktopCaptions({ getHelper = verifiedCaptionHelper, launc
     const line = text.replace(/[\p{Cc}\s]+/gu, ' ').trim();
     if (!session.child.stdin.destroyed && session.child.stdin.writableLength < 4096) {
       session.child.stdin.write(line + '\n');
+      return true;
     }
+    return false;
   }
 
   async function open(id, text, response) {
@@ -82,8 +84,7 @@ export function createDesktopCaptions({ getHelper = verifiedCaptionHelper, launc
     update(id, text) {
       const session = current;
       if (!session || session.id !== id || !session.response.headersSent) return false;
-      write(session, text);
-      return true;
+      return write(session, text);
     },
     dispose() { if (current) close(current); },
   };

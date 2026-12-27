@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -139,4 +139,38 @@ test('a temporary GitHub failure recovers, rate limits do not trigger immediate 
   assert.equal((await updater.status()).state, 'available');
   await assert.rejects(updater.status(true), { code: 'rateLimited' });
   assert.equal(calls, 3);
+});
+
+test('cache cleanup keeps referenced packages, current version, rollback and unrelated files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'voice-notes-clean-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dataRoot = join(root, 'voice-live');
+  const dir = join(dataRoot, 'updates');
+  const profile = join(root, 'profiles', 'desktop');
+  await mkdir(dir, { recursive: true });
+  await mkdir(profile, { recursive: true });
+  const name = version => digest + '-dsh-voice-notes-' + version + '.tgz';
+  await writeFile(join(profile, 'package.json'), JSON.stringify({dependencies: {[pkg.name]: 'file:' + name('0.0.1')}}));
+  const keep = [name('0.0.1'), name('0.0.3'), name(pkg.version), 'unrelated.tgz'];
+  for (const file of [...keep, name('0.0.2')]) await writeFile(join(dir, file), bytes);
+  const updater = createUpdater({ dataRoot, isBusy: () => false });
+  assert.equal((await updater.cleanup(async () => 0)).packages, 1);
+  await assert.rejects(stat(join(dir, name('0.0.2'))), { code: 'ENOENT' });
+  for (const file of keep) assert.deepEqual(await readFile(join(dir, file)), bytes);
+});
+
+test('same-version replacement of a verified cached install prompts a manual reinstall', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'voice-notes-refresh-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = join(root, 'profiles', 'desktop');
+  await mkdir(profile, { recursive: true });
+  const name = pkg.name + '-' + pkg.version + '.tgz';
+  const manifest = join(profile, 'package.json');
+  const record = hash => writeFile(manifest, JSON.stringify({ dependencies: { [pkg.name]: 'file:/updates/' + hash + '-' + name } }));
+  const updater = createUpdater({ dataRoot: join(root, 'voice-live'), getManager: () => null,
+    fetcher: async () => Response.json({ ...release, tag_name: 'v' + pkg.version, assets: [{ ...asset, name }] }) });
+  await record('0'.repeat(64));
+  await assert.rejects(updater.status(), { code: 'replaced' });
+  await record(digest);
+  assert.equal((await updater.status(true)).state, 'current');
 });

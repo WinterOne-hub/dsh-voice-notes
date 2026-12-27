@@ -2,23 +2,23 @@
 
 DeepSeek Harness 桌面插件，支持本地录音转写、说话人区分、会议纪要和转写检索。适用于 macOS（Apple Silicon）和 Windows x64。
 
-**v0.1.3：** [安装包和更新说明](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.3)。原文字幕随识别结果逐句更新，减少定稿重播。翻译字幕连续发言分段缩短至 5 秒。
+**v0.1.4：** [安装包和更新说明](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.4)。修复字幕漏句和译文延迟时的空白，增加双语字幕、录音删除保护和存储清理。
 
 [中文](#安装和开发) · [English](#english) · [Releases](https://github.com/WinterOne-hub/dsh-voice-notes/releases)
 
 ## 安装和开发
 
-| 平台 | v0.1.3 安装包 | SHA-256 |
+| 平台 | v0.1.4 安装包 | SHA-256 |
 | --- | --- | --- |
-| macOS（Apple Silicon） | [下载](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.3/dsh-voice-notes-0.1.3.tgz) | [SHA256SUMS](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.3/SHA256SUMS) |
-| Windows x64 | [下载](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.3/dsh-voice-notes-0.1.3.tgz) | [SHA256SUMS](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.3/SHA256SUMS) |
+| macOS（Apple Silicon） | [下载](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz) | [SHA256SUMS](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/SHA256SUMS) |
+| Windows x64 | [下载](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz) | [SHA256SUMS](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/SHA256SUMS) |
 
-1. 在 macOS 上运行 `shasum -a 256 -c SHA256SUMS`。在 Windows 上运行 `Get-FileHash .\dsh-voice-notes-0.1.3.tgz -Algorithm SHA256`，与校验文件比对。
+1. 在 macOS 上运行 `shasum -a 256 -c SHA256SUMS`。在 Windows 上运行 `Get-FileHash .\dsh-voice-notes-0.1.4.tgz -Algorithm SHA256`，与校验文件比对。
 2. macOS 和 Windows 使用同一个安装包。在 Harness 的「插件」页添加 `.tgz`，启用后重启。在侧栏打开「语音速记」。若已安装其他语音速记本地包，先卸载旧包。
 
-macOS 已验证 Harness 0.2.2-rc.5 和 0.3.0-rc.1，0.2.2-rc.3 未验证。Windows x64 已验证安装、四人会议转写和历史回放，实体麦克风尚未验证。参见 [Windows 测试记录](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml)。
+macOS 适配 Harness 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.3。当前版本在 0.3.0-rc.3 上测试。Windows x64 在 Harness 0.4.0-rc.1 上验证安装、四人会议转写和历史回放，实体麦克风尚未验证。参见 [Windows 测试记录](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml)。
 
-打开工作台时会检查更新。找到新版本后，可在界面下载、校验和安装，重启生效。已有更新入口的 v0.0.2 可直接检查更新；更早且没有更新入口的构建需手动安装 v0.1.3。
+打开工作台时会检查更新。找到新版本后，可在界面下载、校验和安装，重启生效。已有更新入口的 v0.0.2 可直接检查更新；更早且没有更新入口的构建需手动安装 v0.1.4。
 
 ## 使用
 
@@ -46,7 +46,9 @@ macOS 已验证 Harness 0.2.2-rc.5 和 0.3.0-rc.1，0.2.2-rc.3 未验证。Windo
 
 ## 桌面字幕
 
-工作台的「桌面字幕」可选择原文或译文优先。开始录音后打开置顶字幕条，拖动可调整位置，靠近边缘时吸附。点击减号折叠，点击加号恢复。原文字幕随识别结果更新，定稿前文字可能变化。译文延迟时显示对应原文。短句居中，长句自动换行。停止录音后最多保留两句，5 秒内自动关闭。
+工作台的「桌面字幕」可选择原文、译文优先或双语。选择译文优先或双语时，请先设置译文语言。开始录音后打开置顶字幕条，拖动可调整位置，靠近边缘时吸附。点击减号折叠，点击加号恢复。原文字幕随识别结果更新，定稿前文字可能变化。译文延迟时显示对应原文。短句居中，长句自动换行。停止录音后最多保留两句，5 秒内自动关闭。
+
+在「使用说明 → 保存位置和隐私」可清理中断超过 24 小时的空记录及旧安装包。清理会保留有内容的录音、导入任务、在用安装包和上一版本。
 
 ## 多人会议
 
@@ -94,7 +96,7 @@ v0.0.4 的另一项实验功能。在历史卡片打开「表达解读（潜台�
 
 ## English
 
-[Download v0.1.3 and release notes](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.3). Live captions update as you speak and avoid replaying finalized text. Translation uses up to five seconds of continuous speech per segment.
+[Download v0.1.4 and release notes](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.4). Fixes skipped sentences and blank captions. Adds bilingual captions, recording deletion safeguards and storage cleanup.
 
 ### Computer audio (experimental)
 
@@ -109,11 +111,11 @@ Voice Notes provides local audio transcription, speaker diarization, meeting sum
 
 ### Install
 
-Download the [macOS Apple Silicon package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.3/dsh-voice-notes-0.1.3.tgz) or the [Windows x64 package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.3/dsh-voice-notes-0.1.3.tgz). Verify the download against the corresponding SHA-256 file in the table above. Both platforms use the same package. Add the `.tgz` on the **Plugins** page, enable it, and restart Harness.
+Download the [macOS Apple Silicon package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz) or the [Windows x64 package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz). Verify the download against the corresponding SHA-256 file in the table above. Both platforms use the same package. Add the `.tgz` on the **Plugins** page, enable it, and restart Harness.
 
-Tested on macOS with Harness 0.2.2-rc.5 and 0.3.0-rc.1. Version 0.2.2-rc.3 is untested. Installation, four-speaker transcription, and archive playback were verified on the official Windows x64 build. Physical microphone capture on Windows has yet to be tested. See the [Windows test run](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml).
+Targets Harness 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.3 on macOS. This build was tested on 0.3.0-rc.3. Installation, four-speaker transcription, and archive playback were verified on Harness 0.4.0-rc.1 for Windows x64. Physical microphone capture on Windows has yet to be tested. See the [Windows test run](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml).
 
-The studio checks GitHub for updates. Use **Update now** to download, verify and install a newer version, then restart Harness. Use **Check for updates** in v0.0.2 if available; older builds require manual installation of v0.1.3.
+The studio checks GitHub for updates. Use **Update now** to download, verify and install a newer version, then restart Harness. Use **Check for updates** in v0.0.2 if available; older builds require manual installation of v0.1.4.
 
 ### Use
 
@@ -141,7 +143,9 @@ Choose the mode and audio source separately. The mode is saved with the recordin
 
 ### Desktop captions
 
-Choose Original or Prefer translation under Desktop captions. The caption bar opens over other apps during recording. Drag it to move or snap it to an edge. Use the minus and plus buttons to collapse and expand it. Live text may change until finalized. When translation is delayed, the original text appears. Text is centered and long sentences wrap. After recording stops, the bar shows up to two remaining sentences and closes within five seconds.
+Choose Original, Prefer translation or Bilingual under Desktop captions. Set a translation language for either translated mode. The caption bar opens over other apps during recording. Drag it to move or snap it to an edge. Use the minus and plus buttons to collapse and expand it. Live text may change until finalized. When translation is delayed, the original text appears. Text is centered and long sentences wrap. After recording stops, the bar shows up to two remaining sentences and closes within five seconds.
+
+Use Storage and privacy in the help dialog to clean empty entries interrupted for over 24 hours and old installers. Recordings with content, imports, referenced packages and the previous version are kept.
 
 ### Multi-speaker meetings
 
