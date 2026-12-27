@@ -16,7 +16,7 @@ DeepSeek Harness 桌面插件，支持本地录音转写、说话人区分、会
 1. 在 macOS 上运行 `shasum -a 256 -c SHA256SUMS`。在 Windows 上运行 `Get-FileHash .\dsh-voice-notes-0.1.4.tgz -Algorithm SHA256`，与校验文件比对。
 2. macOS 和 Windows 使用同一个安装包。在 Harness 的「插件」页添加 `.tgz`，启用后重启。在侧栏打开「语音速记」。若已安装其他语音速记本地包，先卸载旧包。
 
-macOS 适配 Harness 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.3。当前版本在 0.3.0-rc.3 上测试。Windows x64 已验证安装、四人会议转写和历史回放，实体麦克风尚未验证。参见 [Windows 测试记录](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml)。
+macOS 适配 Harness 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.3。当前版本在 0.3.0-rc.3 上测试。Windows x64 在 Harness 0.4.0-rc.1 上验证安装、四人会议转写和历史回放，实体麦克风尚未验证。参见 [Windows 测试记录](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml)。
 
 打开工作台时会检查更新。找到新版本后，可在界面下载、校验和安装，重启生效。已有更新入口的 v0.0.2 可直接检查更新；更早且没有更新入口的构建需手动安装 v0.1.4。
 
@@ -113,7 +113,7 @@ Voice Notes provides local audio transcription, speaker diarization, meeting sum
 
 Download the [macOS Apple Silicon package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz) or the [Windows x64 package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz). Verify the download against the corresponding SHA-256 file in the table above. Both platforms use the same package. Add the `.tgz` on the **Plugins** page, enable it, and restart Harness.
 
-Targets Harness 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.3 on macOS. This build was tested on 0.3.0-rc.3. Installation, four-speaker transcription, and archive playback were verified on the official Windows x64 build. Physical microphone capture on Windows has yet to be tested. See the [Windows test run](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml).
+Targets Harness 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.3 on macOS. This build was tested on 0.3.0-rc.3. Installation, four-speaker transcription, and archive playback were verified on Harness 0.4.0-rc.1 for Windows x64. Physical microphone capture on Windows has yet to be tested. See the [Windows test run](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml).
 
 The studio checks GitHub for updates. Use **Update now** to download, verify and install a newer version, then restart Harness. Use **Check for updates** in v0.0.2 if available; older builds require manual installation of v0.1.4.
 
