@@ -433,6 +433,34 @@ export function createRecordingStore(directory) {
       return items.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
     },
 
+    heartbeat(id) {
+      return change(id, (meta) => {
+        if (meta.status !== 'recording' || meta.importProgress) throw new StorageError(409, '录音已结束');
+        meta.lastCaptureAt = Date.now();
+      });
+    },
+
+    editMarker(id, action) {
+      return change(id, (meta) => {
+        const markers = meta.markers ??= [];
+        if (action?.kind === 'add') {
+          const { seconds } = action;
+          if (meta.status !== 'recording' || meta.importProgress) throw new StorageError(409, '录音已结束');
+          if (!Number.isFinite(seconds) || seconds < 0 || seconds > (Date.now() - meta.createdAt) / 1000 + 5 ||
+              markers.length >= 500) throw new StorageError(400, '无法添加重点');
+          markers.push({ id: randomUUID(), seconds: Math.floor(seconds * 1000) / 1000, label: '' });
+          markers.sort((a, b) => a.seconds - b.seconds);
+          return;
+        }
+        const index = markers.findIndex(row => row.id === action?.id);
+        if (index < 0) throw new StorageError(404, '重点不存在');
+        if (action.kind === 'remove') markers.splice(index, 1);
+        else if (action.kind === 'rename' && typeof action.label === 'string' && action.label.length <= 80) {
+          markers[index].label = cleanTitle(action.label);
+        } else throw new StorageError(400, '无效的标记');
+      });
+    },
+
     appendChunk(id, sequence, bytes, duration) {
       validateSequence(sequence);
       return change(id, async (meta) => {

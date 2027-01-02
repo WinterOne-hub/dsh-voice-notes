@@ -2,7 +2,7 @@
 
 DeepSeek Harness 桌面插件，支持本地录音转写、说话人区分、会议纪要和转写检索。适用于 macOS（Apple Silicon）和 Windows x64。
 
-**v0.1.4：** [安装包和更新说明](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.4)。修复字幕漏句和译文延迟时的空白，增加双语字幕、录音删除保护和存储清理。
+**v0.1.5 兼容测试版** 支持 Harness 0.4.0-rc.2，使用本机 SenseVoice 转写。下方的 v0.1.4 安装包不支持 rc.2。
 
 [中文](#安装和开发) · [English](#english) · [Releases](https://github.com/WinterOne-hub/dsh-voice-notes/releases)
 
@@ -16,7 +16,7 @@ DeepSeek Harness 桌面插件，支持本地录音转写、说话人区分、会
 1. 在 macOS 上运行 `shasum -a 256 -c SHA256SUMS`。在 Windows 上运行 `Get-FileHash .\dsh-voice-notes-0.1.4.tgz -Algorithm SHA256`，与校验文件比对。
 2. macOS 和 Windows 使用同一个安装包。在 Harness 的「插件」页添加 `.tgz`，启用后重启。在侧栏打开「语音速记」。若已安装其他语音速记本地包，先卸载旧包。
 
-macOS 适配 Harness 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.3。当前版本在 0.3.0-rc.3 上测试。Windows x64 在 Harness 0.4.0-rc.1 上验证安装、四人会议转写和历史回放，实体麦克风尚未验证。参见 [Windows 测试记录](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml)。
+macOS 在 Harness 0.4.0-rc.2 上用合成语音验证本地转写、保存、回放和旧记录读取。保留 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.3 的兼容声明。Windows x64 在 Harness 0.4.0-rc.1 上验证安装、四人会议转写和历史回放，实体麦克风尚未验证。参见 [Windows 测试记录](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml)。
 
 打开工作台时会检查更新。找到新版本后，可在界面下载、校验和安装，重启生效。已有更新入口的 v0.0.2 可直接检查更新；更早且没有更新入口的构建需手动安装 v0.1.4。
 
@@ -26,6 +26,10 @@ macOS 适配 Harness 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.3。当前版本在 0.
 
 - **听写：** 点击聊天输入框的麦克风。默认将文字插入草稿；可在偏好中启用历史保存和窗口内快捷键。
 - **录音和导入：** 在侧栏工作台录音，或导入 MP3、WAV、M4A、FLAC、OGG、Opus、WebM（最多 128 MiB、2 小时）。导入时可取消，原音频保存完整后可在历史卡片中继续转写。首次转写需下载 SenseVoice 模型。
+- **暂停和继续**　两种声音来源都支持。暂停时间不计入成品时长，电脑声音的 60 分钟会话上限仍按实际时间计算。暂停时也可以直接停止并保存。
+- **收音检查**　持续 15 秒没有明显信号时提示检查音量或设备。声音过响时会提示可能失真。默认麦克风变化时请确认收音，输入中断时自动停止。
+- **重点回放**　录音时点击「标记重点」。录音结束后，展开历史卡片里的「重点」，点击时间回听，也可以重命名或删除标记。
+- **跟随播放**　支持 0.75、1、1.25、1.5 和 2 倍速。转写和会议发言按播放进度高亮。点击文字跳转，选中文字仍可分享。查找或校对时暂停自动滚动。
 - **历史：** 搜索结果显示命中来源和上下文，点击可定位。支持时间戳回听、校对和导出 TXT。复制文字默认使用校对稿，也可单独复制原始转写。「重新转写音频」会另存一条历史。
 - **报告和分享：** 可选报告语言。跟随转写语言时优先采用录音所选语言，自动录音由所选模型判断。报告中对应原始转写的时间戳可点击回听。「分享到新会话」将全文或选中文字放入未发送的 Harness 草稿。
 
@@ -96,7 +100,12 @@ v0.0.4 的另一项实验功能。在历史卡片打开「表达解读（潜台�
 
 ## English
 
-[Download v0.1.4 and release notes](https://github.com/WinterOne-hub/dsh-voice-notes/releases/tag/v0.1.4). Fixes skipped sentences and blank captions. Adds bilingual captions, recording deletion safeguards and storage cleanup.
+**v0.1.5 compatibility build** supports Harness 0.4.0-rc.2 and uses local SenseVoice. The v0.1.4 download links below are incompatible with rc.2.
+
+- Pause and resume either source. Pauses count toward the 60-minute computer audio session limit but are excluded from saved audio.
+- Check the input if a low level, silence, clipping or a microphone change is reported.
+- Mark moments while recording. In History, expand Markers to replay, rename or remove them.
+- Play at 0.75× to 2×. Follow the highlighted transcript or speaker turn. Click text to seek or select it to share.
 
 ### Computer audio (experimental)
 
@@ -113,7 +122,7 @@ Voice Notes provides local audio transcription, speaker diarization, meeting sum
 
 Download the [macOS Apple Silicon package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz) or the [Windows x64 package](https://github.com/WinterOne-hub/dsh-voice-notes/releases/download/v0.1.4/dsh-voice-notes-0.1.4.tgz). Verify the download against the corresponding SHA-256 file in the table above. Both platforms use the same package. Add the `.tgz` on the **Plugins** page, enable it, and restart Harness.
 
-Targets Harness 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.3 on macOS. This build was tested on 0.3.0-rc.3. Installation, four-speaker transcription, and archive playback were verified on Harness 0.4.0-rc.1 for Windows x64. Physical microphone capture on Windows has yet to be tested. See the [Windows test run](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml).
+On macOS, synthetic speech was used to verify transcription, storage, playback and legacy archives on Harness 0.4.0-rc.2. The manifest retains support for 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.3. Installation, four-speaker transcription, and archive playback were verified on Harness 0.4.0-rc.1 for Windows x64. Physical microphone capture on Windows has yet to be tested. See the [Windows test run](https://github.com/WinterOne-hub/dsh-voice-notes/actions/workflows/windows-host-smoke.yml).
 
 The studio checks GitHub for updates. Use **Update now** to download, verify and install a newer version, then restart Harness. Use **Check for updates** in v0.0.2 if available; older builds require manual installation of v0.1.4.
 

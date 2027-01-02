@@ -179,3 +179,35 @@ test('stalled capture stops and preserves audio even before the first full chunk
   assert.equal(out.bytes().length, 640);
   assert.equal((await recordings.get(session.recordingId)).size, 640);
 });
+
+test('system pause drops audio before streaming and storage, including split PCM samples', { timeout: 3000 }, async t => {
+  const { recordings } = await fixture(t);
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+  });
+  child.stdin.once('data', () => { child.stdout.end(); child.emit('close', 0); });
+  const capture = createSystemAudio({ recordings, getHelper: async () => 'test', launch: () => child });
+  t.after(() => capture.dispose());
+  const opening = capture.start({ confirmed: true });
+  child.stdout.write(Buffer.from([1, 2, 3]));
+  const { id, recordingId } = await opening;
+  const out = response();
+  capture.stream(id, out.stream);
+  assert.throws(() => capture.setPaused(id, 'true'));
+  assert.equal(capture.setPaused(id, true).seconds, 2 / PCM_BYTES_PER_SECOND);
+  child.stdout.write(Buffer.from([4, 5, 6, 7]));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(capture.setPaused(id, false).seconds, 2 / PCM_BYTES_PER_SECOND);
+  child.stdout.write(Buffer.from([8, 9, 10]));
+  capture.setPaused(id, true);
+  child.stdout.write(Buffer.from([11, 12]));
+  const stopped = await capture.stop(id);
+  assert.equal(stopped.code, null);
+  assert.equal(stopped.seconds, 4 / PCM_BYTES_PER_SECOND);
+  assert.deepEqual(out.bytes(), Buffer.from([1, 2, 9, 10]));
+  const meta = await recordings.get(recordingId);
+  assert.equal(meta.size, 4);
+  const stored = Buffer.concat(await Array.fromAsync(recordings.audioStream(meta, { start: 44, end: 47 })));
+  assert.deepEqual(stored, out.bytes());
+  assert.throws(() => capture.setPaused(id, false));
+});

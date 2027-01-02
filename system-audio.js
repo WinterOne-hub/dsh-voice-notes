@@ -1,3 +1,4 @@
+import { Transform } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
@@ -149,7 +150,35 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
       session.deadline = setTimeout(() => endProcess(session, 'limit'), SYSTEM_AUDIO_SECONDS * 1000);
       session.deadline.unref?.();
       session.done = (async () => {
-        let remainder = Buffer.alloc(0), pieces = [], length = 0;
+        let pieces = [], length = 0, half = null;
+        // Filter before the asynchronous archive writes. A sample straddling a
+        // pause boundary must be dropped, including its second byte on resume.
+        session.accepted = 0;
+        session.paused = false;
+        const gate = session.gate = new Transform({
+          readableObjectMode: true,
+          transform(data, _, done) {
+            session.lastData = Date.now();
+            if (session.paused) {
+              half = (data.length + Number(half !== null)) % 2 ? -1 : null;
+              return done();
+            }
+            if (half === -1) data = data.subarray(1);
+            else if (half !== null) data = Buffer.concat([Buffer.from([half]), data]);
+            const available = SYSTEM_AUDIO_SECONDS * PCM_BYTES_PER_SECOND - session.accepted;
+            const size = Math.min(available, data.length - data.length % 2);
+            half = size < available && data.length % 2 ? data.at(-1) : null;
+            session.accepted += size;
+            if (size === available) endProcess(session, 'limit');
+            done(null, size ? data.subarray(0, size) : undefined);
+          },
+        });
+        session.flushBoundary = () => {
+          if (half !== null) half = -1;
+          gate.push({ flush: true });
+        };
+        child.stdout.once('error', error => gate.destroy(error));
+        child.stdout.pipe(gate);
         const commit = async () => {
           if (!length) return;
           const chunk = Buffer.concat(pieces, length); pieces = []; length = 0;
@@ -158,18 +187,11 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
           await deliver(session, chunk);
         };
         try {
-          for await (const data of child.stdout) {
-            session.lastData = Date.now();
-            const available = SYSTEM_AUDIO_SECONDS * PCM_BYTES_PER_SECOND - session.bytes - length;
-            if (!available) continue;
-            const input = data.subarray(0, available - remainder.length);
-            const bytes = remainder.length ? Buffer.concat([remainder, input]) : input;
-            if (bytes.length === available) endProcess(session, 'limit');
-            const aligned = bytes.length - bytes.length % 2;
-            remainder = bytes.subarray(aligned);
-            if (aligned) {
-              pieces.push(Buffer.from(bytes.subarray(0, aligned)));
-              length += aligned;
+          for await (const chunk of gate) {
+            if (chunk.flush) { await commit(); continue; }
+            if (chunk.length) {
+              pieces.push(Buffer.from(chunk));
+              length += chunk.length;
               if (!session.receivedSamples) {
                 session.receivedSamples = true;
                 session.firstSampleAt = Date.now();
@@ -179,7 +201,7 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
             }
             if (length >= PCM_BYTES_PER_SECOND) await commit();
           }
-          if (remainder.length) throw new SystemAudioError('captureFailed');
+          if (half !== null && half !== -1) throw new SystemAudioError('captureFailed');
           await commit();
           const code = await exited;
           if (code !== 0 && !session.code) session.code = 'captureFailed';
@@ -216,6 +238,16 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
     session.pending = []; session.pendingBytes = 0;
     if (!session.active) response.end();
   }
+  function setPaused(id, paused) {
+    const session = get(id);
+    if (typeof paused !== 'boolean') throw new SystemAudioError('invalid', 400);
+    if (!session.active || session.stopping || session.gate.destroyed || session.gate.writableEnded) throw new SystemAudioError('disconnected');
+    if (paused && !session.paused) {
+      session.flushBoundary();
+    }
+    session.paused = paused;
+    return { paused, seconds: session.accepted / PCM_BYTES_PER_SECOND };
+  }
   async function stop(id) {
     const session = get(id);
     if (!session.active) return snapshot(session);
@@ -229,5 +261,5 @@ export function createSystemAudio({ recordings, getHelper = verifiedHelper, laun
     await current.done;
   }
   const isRecording = id => Boolean(current?.active && current.recording.id === id);
-  return { status, busy, isRecording, start, stream, stop, snapshot: (id) => snapshot(get(id)), dispose };
+  return { status, busy, isRecording, start, stream, setPaused, stop, snapshot: (id) => snapshot(get(id)), dispose };
 }
