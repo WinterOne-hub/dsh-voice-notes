@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-notes",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "description": "DeepSeek Harness 本地录音转写、电脑声音录制、学习笔记和会议分析 / Local transcription, computer audio, learning notes and meeting analysis for DeepSeek Harness.",
   "exports": {
@@ -71,7 +71,7 @@
     "build:native": "node scripts/build-system-audio.mjs"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.3 <0.3.0 || 0.3.0-rc.1 || 0.3.0-rc.3 || 0.4.0-rc.1"
+    "dsh": ">=0.2.2-rc.3 <0.3.0 || 0.3.0-rc.1 || 0.3.0-rc.3 || 0.4.0-rc.1 || 0.4.0-rc.2"
   },
   "license": "MIT",
   "keywords": [

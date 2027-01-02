@@ -77,13 +77,21 @@ async function persistModel(path, input, asset, signal, status) {
   }
 }
 
-async function download(path, asset, signal) {
+async function download(path, asset, signal, source) {
   const hosts = ['huggingface.co', 'cas-bridge.xethub.hf.co', 'cdn-lfs.huggingface.co', 'cdn-lfs.hf.co', 'cdn-lfs-us-1.hf.co'];
   const isDownloadHost = (host) => hosts.includes(host) || host.endsWith('.cdn.hf.co');
-  let url = new URL(asset.url);
+  let url = new URL(source);
   let response;
   for (let i = 0; i <= 3; i++) {
-    response = await fetch(url, { signal, credentials: 'omit', cache: 'no-store', redirect: 'manual', referrerPolicy: 'no-referrer' });
+    const headersTimeout = AbortSignal.timeout(15_000);
+    const controller = new AbortController();
+    const timeout = () => controller.abort();
+    headersTimeout.addEventListener('abort', timeout, { once: true });
+    try {
+      response = await fetch(url, { signal: AbortSignal.any([signal, controller.signal]), credentials: 'omit', cache: 'no-store', redirect: 'manual', referrerPolicy: 'no-referrer' });
+    } finally {
+      headersTimeout.removeEventListener('abort', timeout);
+    }
     if (![301, 302, 303, 307, 308].includes(response.status)) break;
     const location = response.headers.get('location');
     await response.body?.cancel();
@@ -101,15 +109,20 @@ async function download(path, asset, signal) {
 }
 
 async function downloadWithRetry(path, asset, signal) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // Both origins serve the same pinned revision. Redirects and file integrity
+  // are checked independently of which origin answered.
+  const mirror = new URL(asset.url);
+  mirror.hostname = 'hf-mirror.com';
+  const sources = [asset.url, mirror.href, asset.url];
+  for (const [attempt, source] of sources.entries()) {
     const request = AbortSignal.any([signal, AbortSignal.timeout(180_000)]);
     try {
-      await download(path, asset, request);
+      await download(path, asset, request, source);
       return;
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof MeetingError && error.code === 'integrity') throw error;
-      if (attempt === 2) throw new MeetingError('downloadFailed', 502);
+      if (attempt === sources.length - 1) throw new MeetingError('downloadFailed', 502);
       await delay(750 * (attempt + 1), undefined, { signal });
     }
   }

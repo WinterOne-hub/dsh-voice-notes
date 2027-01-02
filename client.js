@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const NS = 'voice-live';
-    const BUILD = '0.1.4';
+    const BUILD = '0.1.5';
     const SOURCE_LANGUAGES = [
       ['auto', 'translate.auto'],
       ['zh', '简体中文'],
@@ -94,7 +94,9 @@ class VoiceLiveCapture extends AudioWorkletProcessor {
     super();
     this.parts = [];
     this.count = 0;
-    this.port.onmessage = () => {
+    this.port.onmessage = ({ data }) => {
+      if (data === 'resume') { this.paused = false; return; }
+      if (data === 'pause') this.paused = true;
       this.flush();
       this.port.postMessage({ flushed: true });
     };
@@ -113,7 +115,7 @@ class VoiceLiveCapture extends AudioWorkletProcessor {
   }
   process(inputs) {
     const channel = inputs[0] && inputs[0][0];
-    if (!channel) return true;
+    if (this.paused || !channel) return true;
     this.parts.push(new Float32Array(channel));
     this.count += channel.length;
     if (this.count >= 4096) this.flush();
@@ -256,13 +258,13 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "meeting.view": "多人转写",
       "meeting.again": "重新识别说话人",
       "meeting.replace": "重新识别会替换这份多人转写及其校对。原始转写和录音会保留。",
-      "meeting.download": "首次使用需从 GitHub 下载约 {size} 的模型。录音在本机处理。现在下载？",
+      "meeting.download": "首次使用需下载约 {size} 的说话人模型。Hugging Face 连接失败时会尝试 HF-Mirror。录音在本机处理。现在下载？",
       "meeting.downloading": "正在下载说话人模型…",
       "meeting.decoding": "正在读取录音…",
       "meeting.processing": "正在本机识别说话人并转写…",
       "meeting.ready": "多人转写已保存。",
       "meeting.cancelled": "已取消。录音和已有转写已保留。",
-      "meeting.downloadFailed": "模型下载失败，请重试。",
+      "meeting.downloadFailed": "说话人模型下载失败。可手动下载并导入，原录音已保留。",
       "meeting.integrity": "模型校验失败，请重新安装插件或重试下载。",
       "meeting.cachePermissions": "说话人模型目录权限不符合要求。",
       "meeting.analysisFailed": "说话人识别失败。原始录音和转写已保留。",
@@ -384,6 +386,23 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'history.report': '总结报告',
       'record.mic': '录麦克风',
       'record.system': '录电脑声音',
+      'record.paused': "已暂停",
+      'record.pause': "暂停",
+      'record.resume': "继续录音",
+      'record.pauseFailed': "暂停或继续失败，录音已停止。",
+      'record.device': "默认麦克风已切换，请确认当前收音。",
+      'record.clipping': "声音过响，可能失真，请降低音量",
+      'record.low': "声音持续偏小，请检查音量",
+      'record.silentSystem': "持续未收到声音，请检查播放和输出设备",
+      'record.silentMic': "持续未收到声音，请检查麦克风和静音设置",
+      'record.mark': "标记重点",
+      'record.markerFailed': "重点保存失败，请重试。",
+      'history.markers': "重点",
+      'history.removeMarker': "移除这个重点？",
+      'history.speed': "倍速",
+      'history.follow': "跟随播放",
+      'help.controls': "暂停与重点回放",
+      'help.controlsText': "录音时可暂停和继续，暂停时间不计入录音时长。电脑声音的 60 分钟上限包含暂停时间。点击「标记重点」，录音结束后可在历史卡片中点击重点回放。播放时可调倍速，展开转写后可跟随播放或点文字跳转。",
       'record.active': '正在录制{source}',
       'record.waiting': '正在等待{source}输入',
       'record.quiet': '正在录制{source} · 暂无明显声音',
@@ -695,13 +714,13 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       "meeting.view": "Speaker transcript",
       "meeting.again": "Identify speakers again",
       "meeting.replace": "Replace this speaker transcript and its corrections? The original transcript and audio will be kept.",
-      "meeting.download": "Download {size} of model files from GitHub? Audio is processed locally.",
+      "meeting.download": "Download the {size} speaker model from Hugging Face, with HF-Mirror as a fallback? Audio stays on this device.",
       "meeting.downloading": "Downloading speaker model…",
       "meeting.decoding": "Decoding recording…",
       "meeting.processing": "Identifying speakers and transcribing locally…",
       "meeting.ready": "Speaker transcript saved.",
       "meeting.cancelled": "Cancelled. Audio and existing transcripts were kept.",
-      "meeting.downloadFailed": "Model download failed. Try again.",
+      "meeting.downloadFailed": "Speaker model download failed. Download and import it manually. Your recording is saved.",
       "meeting.integrity": "Model verification failed. Reinstall the plugin or retry the download.",
       "meeting.cachePermissions": "The speaker model directory permissions are invalid.",
       "meeting.analysisFailed": "Speaker analysis failed. Audio and the original transcript were kept.",
@@ -823,6 +842,23 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       'history.report': 'Summary report',
       'record.mic': 'Record microphone',
       'record.system': 'Record computer audio',
+      'record.paused': "Paused",
+      'record.pause': "Pause",
+      'record.resume': "Resume",
+      'record.pauseFailed': "Could not pause or resume. Recording stopped.",
+      'record.device': "Default microphone changed. Check the input level.",
+      'record.clipping': "Audio may be clipping. Lower the volume.",
+      'record.low': "Low input level. Check the volume.",
+      'record.silentSystem': "No sound. Check playback and the output device.",
+      'record.silentMic': "No sound. Check the microphone and mute settings.",
+      'record.mark': "Mark moment",
+      'record.markerFailed': "Could not save this marker. Try again.",
+      'history.markers': "Markers",
+      'history.removeMarker': "Remove this marker?",
+      'history.speed': "Speed",
+      'history.follow': "Follow playback",
+      'help.controls': "Pause and review",
+      'help.controlsText': "Pause and resume within one recording. Pauses count toward the 60-minute computer audio session limit but are excluded from saved audio. Select Mark moment to revisit a point in History. Change speed during playback, follow the transcript or click text to seek.",
       'record.active': 'Recording {source}',
       'record.waiting': 'Waiting for {source} input',
       'record.quiet': 'Recording {source} · Low audio level',
@@ -1179,6 +1215,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 .vls-check .vls-mini[aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); text-decoration: underline; }
 @media (max-width: 600px) { .vls-check-overview { grid-template-columns: 1fr; } }
 .vls-meeting { display: grid; gap: 8px; margin: 8px 0; }
+.vls-jump-text:hover { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.vls-markers { margin-top: 8px; overflow-wrap: anywhere; }
+.vls-markers summary { cursor: pointer; }
+.vls-markers .vls-mini { white-space: normal; max-width: 100%; }
 .vls-segments { display: grid; gap: 6px; padding: 0; margin: 8px 0; list-style: none; }
 .vls-segment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px; padding: 5px 0; border-bottom: 1px solid var(--dsw-alias-border-l1, #ddd); }
 .vls-segment-text { flex: 1 1 14rem; white-space: pre-wrap; }
@@ -1289,6 +1329,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       pendingSegments: 0,
       captureWarning: '',
       captureSignal: 'waiting',
+      paused: false, changingPause: false, deviceNotice: '', markerCount: 0, markerError: '', marking: false,
       captionMode: CAPTION_MODES.includes(prefs.captionMode) ? prefs.captionMode : 'off',
       captionError: '',
       measureLatency: false,
@@ -1385,6 +1426,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         pendingSegments: 0,
         captureWarning: '',
         captureSignal: 'waiting',
+        paused: false, changingPause: false, deviceNotice: '', markerCount: 0, markerError: '', marking: false,
         latency: null,
         retrySaving: false,
         archiveStage: '',
@@ -1426,8 +1468,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
     function providerOf(status) {
       if (!status) return undefined;
-      const id = status.selection?.providerId;
-      return (status.providers ?? []).find((provider) => provider.id === id) ?? status.providers?.[0];
+      return status.providers?.find(provider => provider.id === 'sensevoice-local' &&
+        (provider.location == null || ['host-local', 'local'].includes(provider.location)));
     }
 
     function isUsable(provider) {
@@ -2102,7 +2144,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           if (typeof audio.createScriptProcessor !== 'function') {
             throw Object.assign(new Error('unavailable'), { name: 'NotSupportedError' });
           }
-          processor = audio.createScriptProcessor(4096, 1, 1);
+          // A partial ScriptProcessor buffer cannot be flushed on pause.
+          processor = audio.createScriptProcessor(1024, 1, 1);
           source.connect(processor);
           processor.connect(mute);
         }
@@ -2159,15 +2202,24 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const capture = {
         system: true, recording: session.recording, closed: false,
         audio: { sampleRate: SAMPLE_RATE }, stream: { getTracks: () => [] }, mimeType: 'audio/wav',
+        async setPaused(paused) {
+          const result = await request('/system-audio/' + session.id, {
+            method: 'PATCH', json: { paused }, timeout: 4000,
+          });
+          if (result.paused !== paused || !Number.isFinite(result.seconds)) throw new Error('Pause failed');
+          return result.seconds;
+        },
         async stopNative() {
           if (!capture.stopping) capture.stopping = request(`/system-audio/${session.id}`, { method: 'DELETE' });
           const result = await capture.stopping;
           await capture.reading;
           if (engine.capture !== capture || !engine.run) return;
-          if (result.code === 'limit' && !capture.readFailed && !engine.run.interrupted) {
-            // Use the saved PCM duration, including when the UI received EOF late.
+          if (Number.isFinite(result.seconds)) {
             engine.run.duration = result.seconds;
-            store.set({ elapsed: result.seconds, captureWarning: computerAudioMessage('limit') });
+            store.set({ elapsed: result.seconds });
+          }
+          if (result.code === 'limit' && !capture.readFailed && !engine.run.interrupted) {
+            store.set({ captureWarning: computerAudioMessage('limit') });
           } else if (capture.readFailed || (result.code && result.code !== 'limit')) {
             engine.run.interrupted = true;
             const code = result.code === 'limit' ? 'captureFailed' : result.code;
@@ -2223,6 +2275,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       engine.capture = null;
       if (!capture || capture.closed) return;
       capture.closed = true;
+      capture.unwatch?.();
       await capture.close?.();
       if (capture.recorder && capture.recorder.state !== 'inactive') {
         try {
@@ -2251,6 +2304,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
     function ingestSamples(input, generation) {
       if (generation !== engine.generation || !input.length) return;
+      // The system stream already filters pauses before saving and delivery.
+      if (engine.run?.pausedAt !== undefined && !engine.capture?.system) return;
       const phase = store.get().phase;
       if (phase !== 'recording' && phase !== 'finishing') return;
       const segment = engine.segment;
@@ -2266,9 +2321,15 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       run.lastFrameAt = receivedAt;
       const rate = engine.capture.audio.sampleRate;
       let sum = 0;
-      for (let index = 0; index < input.length; index += 1) sum += input[index] * input[index];
+      let clipped = 0;
+      for (let index = 0; index < input.length; index += 1) {
+        sum += input[index] * input[index];
+        if (Math.abs(input[index]) >= 0.995) clipped++;
+      }
+      if (clipped > input.length * 0.01) run.clippedAt = receivedAt;
       if (sum > 0) segment.hasAudio = true;
       const rms = Math.sqrt(sum / input.length);
+      if (rms >= 0.0005) run.audibleAt = receivedAt;
       if (rms >= VOICE_RMS) {
         run.lastSignalAt = receivedAt;
         if (run.latency) {
@@ -2279,6 +2340,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         engine.lastVoiceAt = now;
       }
       if (phase !== 'recording') return;
+      if (run.pausedAt !== undefined) {
+        // The system stream can still deliver its last pre-pause PCM block.
+        finalizeSegment(generation, run, true);
+        return;
+      }
       const state = store.get();
       if (segment.count >= rate * liveSegmentSeconds(state)) {
         finalizeSegment(generation, engine.run);
@@ -2312,7 +2378,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       }
     }
 
-    function flushPcm(capture) {
+    function flushPcm(capture, command = 'flush') {
       if (capture?.system) return capture.stopNative().catch((error) => {
         if (engine.capture !== capture) return;
         if (engine.run) engine.run.interrupted = true;
@@ -2329,7 +2395,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           resolve();
         };
         const timer = setTimeout(capture.flushDone, 350);
-        capture.worklet.port.postMessage('flush');
+        capture.worklet.port.postMessage(command);
       });
     }
 
@@ -2342,19 +2408,128 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       };
     }
 
+    function elapsedTime(run) {
+      return Math.max(0, ((run.pausedAt ?? performance.now()) - run.origin) / 1000);
+    }
+
+    async function markMoment() {
+      const run = engine.run, state = store.get();
+      if (!run?.id || state.phase !== 'recording' || state.paused || state.changingPause || state.marking) return;
+      store.set({ marking: true, markerError: '' });
+      run.markerWrite = request(archivePath(run) + '/markers', {
+        method: 'PATCH', json: { kind: 'add', seconds: elapsedTime(run) }, timeout: 4000,
+      }).then(({ markers }) => {
+        if (engine.run === run) store.set({ markerCount: markers.length });
+      }).catch(() => {
+        if (engine.run === run) store.set({ markerError: translate('record.markerFailed') });
+      }).finally(() => {
+        if (engine.run === run) store.set({ marking: false });
+      });
+      await run.markerWrite;
+    }
+
+    async function togglePause() {
+      const state = store.get(), capture = engine.capture, run = engine.run;
+      if (state.phase !== 'recording' || !run || !capture || state.changingPause) return;
+      const paused = !state.paused;
+      store.set({ changingPause: true });
+      try {
+        let seconds = elapsedTime(run);
+        if (capture.system) {
+          seconds = await capture.setPaused(paused);
+        } else if (paused) {
+          capture.recorder?.pause();
+          for (const track of capture.stream.getTracks()) track.enabled = false;
+          await flushPcm(capture, 'pause');
+        } else {
+          capture.recorder?.resume();
+          capture.worklet?.port.postMessage('resume');
+          for (const track of capture.stream.getTracks()) track.enabled = true;
+        }
+        if (engine.run !== run || store.get().phase !== 'recording') return;
+        const clock = performance.now();
+        run.origin = clock - seconds * 1000;
+        run.pausedAt = paused ? clock : undefined;
+        if (paused) {
+          finalizeSegment(engine.generation, run, true);
+          run.nextHeartbeat = clock + 8000;
+        } else {
+          run.captureStartedAt = clock;
+          run.captionStart = engine.segment.id;
+          run.lastFrameAt = run.lastSignalAt = run.audibleAt = run.clippedAt = undefined;
+        }
+        engine.level = 0;
+        store.set({ paused, changingPause: false, elapsed: seconds, level: 0, captureSignal: 'waiting' });
+      } catch {
+        if (engine.run !== run || store.get().phase !== 'recording') return;
+        store.set({ captureWarning: translate('record.pauseFailed'), changingPause: false });
+        await finish('interrupted');
+      }
+    }
+
+    function watchInput(capture, generation) {
+      const devices = navigator.mediaDevices;
+      const track = capture.stream.getTracks()[0];
+      if (!track || !devices?.addEventListener || !devices.enumerateDevices) return;
+      const bound = track.getSettings?.().deviceId;
+      let initial, revision = 0;
+      const inspect = async () => {
+        const token = ++revision;
+        try {
+          const inputs = (await devices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+          if (generation !== engine.generation || engine.capture !== capture || token !== revision) return;
+          const primary = inputs.find(d => d.deviceId === 'default') ?? inputs[0];
+          const key = primary && [primary.deviceId, primary.groupId, primary.label].join('|');
+          const missing = bound && bound !== 'default' && inputs.some(d => d.deviceId) &&
+            !inputs.some(d => d.deviceId === bound);
+          if (missing || track.readyState === 'ended') {
+            store.set({ captureWarning: translate('archive.captureInterrupted') });
+            void finish('interrupted');
+            return;
+          }
+          initial ??= key;
+          store.set({ deviceNotice: key && key !== initial ? translate('record.device') : '' });
+        } catch { /* Track ended events remain available without device enumeration. */ }
+      };
+      devices.addEventListener('devicechange', inspect);
+      capture.unwatch = () => devices.removeEventListener('devicechange', inspect);
+      void inspect();
+    }
+
+    function captureQuality(run, clock) {
+      if (run.lastFrameAt === undefined) return 'waiting';
+      if (clock - run.clippedAt < 2000) return 'clipping';
+      if (clock - (run.lastSignalAt ?? run.captureStartedAt) >= 15000) {
+        if (clock - run.audibleAt < 2000) return 'low';
+        return run.source === 'system' ? 'silentSystem' : 'silentMic';
+      }
+      return clock - (run.lastSignalAt ?? -Infinity) >= QUIET_MS ? 'quiet' : 'active';
+    }
+
     function startTicker(generation, run) {
       const timer = setInterval(() => {
         if (generation !== engine.generation || store.get().phase !== 'recording') return;
         const now = Date.now();
         const clock = performance.now();
+        if (store.get().changingPause) return;
+        if (run.pausedAt !== undefined) {
+          if (run.id && clock >= run.nextHeartbeat) {
+            run.nextHeartbeat = clock + 8000;
+            void request(archivePath(run) + '/heartbeat', { json: {}, timeout: 4000 }).catch(() => {
+              if (engine.run === run && run.pausedAt !== undefined && store.get().phase === 'recording') {
+                store.set({ captureWarning: translate('archive.captureInterrupted') });
+                void finish('interrupted');
+              }
+            });
+          }
+          return;
+        }
         if (clock - (run.lastFrameAt ?? run.captureStartedAt) >= CAPTURE_TIMEOUT_MS) {
           store.set({ captureWarning: translate('record.noFrames'), level: 0 });
           void finish('interrupted');
           return;
         }
-        const captureSignal = run.lastFrameAt === undefined ? 'waiting'
-          : clock - (run.lastSignalAt ?? -Infinity) >= QUIET_MS ? 'quiet' : 'active';
-        store.set({ elapsed: Math.max(0, (now - engine.startedAt) / 1000), captureSignal });
+        store.set({ elapsed: elapsedTime(run), captureSignal: captureQuality(run, clock) });
         const segment = engine.segment;
         const rate = engine.capture.audio.sampleRate;
         const openSeconds = segment.count / rate;
@@ -2764,11 +2939,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         installProcessor(capture, generation);
         engine.startedAt = Date.now();
         run.archiveStartedAt = engine.startedAt;
-        run.captureStartedAt = performance.now();
+        run.origin = run.captureStartedAt = performance.now();
         if (capture.recorder) {
           capture.recorder.ondataavailable = ({ data }) => {
             if (!data?.size) return;
-            const duration = Math.max(0, Math.round((Date.now() - engine.startedAt) / 100) / 10);
+            const duration = Math.round(elapsedTime(run) * 10) / 10;
             const partSize = 1024 * 1024;
             for (let offset = 0; offset < data.size; offset += partSize) {
               const bytes = data.size > partSize ? data.slice(offset, offset + partSize) : data;
@@ -2802,6 +2977,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
           captureWarning: archive && !capture.recorder && !capture.system ? translate('archive.noRecorder') : '',
           historyVersion: current.historyVersion + Number(archive),
         }));
+        if (!capture.system) watchInput(capture, generation);
         capture.start?.(generation);
         startTicker(generation, run);
       } catch (error) {
@@ -2818,11 +2994,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       if (state.phase !== 'recording' || !run) return;
       const generation = engine.generation;
       run.interrupted = reason === 'interrupted';
-      run.duration = Math.max(0, (Date.now() - engine.startedAt) / 1000);
+      run.duration = elapsedTime(run);
       store.set({ phase: 'finishing', elapsed: run.duration, archiveStage: 'stopping' });
       clearTimers();
       const capture = engine.capture;
-      await Promise.all([flushPcm(capture), flushRecorder(capture)]);
+      await Promise.all([flushPcm(capture), flushRecorder(capture), run.markerWrite]);
       await closeCapture();
       if (generation !== engine.generation) return;
       store.set({ archiveStage: run.id ? 'saving' : 'draft' });
@@ -4414,6 +4590,10 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const [rename, setRename] = React.useState(false);
       const [title, setTitle] = React.useState(item.title);
       const [playingPart, setPlayingPart] = React.useState(null);
+      const [playingTurn, setPlayingTurn] = React.useState(null);
+      const [follow, setFollow] = React.useState(true);
+      const [speed, setSpeed] = React.useState(1);
+      const [editingMarker, setEditingMarker] = React.useState(null);
       const [playing, setPlaying] = React.useState(false);
       const [playerVisible, setPlayerVisible] = React.useState(false);
       const [pendingJump, setPendingJump] = React.useState(false);
@@ -4503,9 +4683,39 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       function syncPlayback(audio = audioRef.current) {
         if (!audio) return;
         setPlayingPart(segmentAtTime(details?.segments, audio.currentTime));
+        setPlayingTurn(details?.meeting?.turns?.find(turn =>
+          audio.currentTime >= turn.start && audio.currentTime < turn.end)?.id ?? null);
       }
 
       React.useEffect(() => { syncPlayback(); }, [details]);
+      React.useEffect(() => {
+        if (!playing || !follow || editing !== null || meetingEditing !== null || selection ||
+            term || meetingSearch || window.getSelection?.()?.isCollapsed === false) return;
+        const pane = tool === 'meeting' ? meetingRoot.current : transcriptRoot.current;
+        const row = pane?.querySelector('[aria-current="true"]');
+        if (!row) return;
+        const box = pane.getBoundingClientRect(), target = row.getBoundingClientRect();
+        if (target.top < box.top || target.bottom > box.bottom) {
+          pane.scrollTop += target.top - box.top - Math.max(0, (box.height - target.height) / 2);
+        }
+      }, [playingPart, playingTurn, playing, follow, expanded, tool, editing, meetingEditing, selection, term, meetingSearch]);
+
+      function seekText(seconds) {
+        if (!item.audioUrl || active) return {};
+        return { className: 'vls-jump-text', onClick: (event) => {
+          if (event.detail > 1 || window.getSelection?.()?.isCollapsed === false) return;
+          seek(seconds);
+        } };
+      }
+
+      function editMarker(action) {
+        void run('marker', async () => {
+          const { markers } = await request(path + '/markers', { method: 'PATCH', json: action });
+          if (details) setDetails({ ...details, markers });
+          setEditingMarker(null);
+          onChanged();
+        });
+      }
 
       React.useEffect(() => {
         if (!searchTarget || !details || !cardRoot.current) return;
@@ -4766,12 +4976,12 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               onChange: (event) => setMeetingSearch(event.target.value) }),
             h('div', { className: 'vls-transcript-open', ref: meetingRoot, tabIndex: 0, 'data-search-source': 'meeting', 'aria-label': t('meeting.view') },
               h('ol', { className: 'vls-segments' }, rows.map((turn) =>
-                h('li', { className: 'vls-segment', key: turn.id },
+                h('li', { className: 'vls-segment', key: turn.id, 'aria-current': playingTurn === turn.id ? 'true' : undefined },
                   h('button', { type: 'button', className: 'vls-mini vls-seek', onClick: () => seek(turn.start) },
                     `${formatTime(turn.start)}–${formatTime(turn.end)}`),
                   h('div', { className: 'vls-segment-text' },
                     h('strong', null, format(turn)), ' ',
-                    h('span', { 'data-vls-transcript': true, 'data-meeting-prefix': meetingPrefix(meeting, turn, t) },
+                    h('span', { ...seekText(turn.start), 'data-vls-transcript': true, 'data-meeting-prefix': meetingPrefix(meeting, turn, t) },
                       highlighted(turn.correction ?? turn.text, search) || t('meeting.emptyTurn')),
                   ),
                   meetingEditing === turn.id ? h('form', { className: 'vls-correct', onSubmit: (event) => {
@@ -4803,6 +5013,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         );
       }
 
+      const markers = details?.markers ?? item.markers ?? [];
       const active = item.status === 'recording';
       const protectedItem = pendingArchives.has(item.id) || (importing && item.importProgress?.next < item.importProgress?.total);
       const pendingCount = details?.pendingCount ?? item.pendingCount ?? 0;
@@ -4937,8 +5148,40 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             : h('span', { className: 'vl-note' }, t('import.incompleteAudio')),
         ) : null,
         error ? h('p', { className: 'vls-error', role: 'status' }, error) : null,
+        markers.length && !active ? h('details', { className: 'vls-markers' },
+          h('summary', null, t('history.markers'), ' · ', markers.length),
+          markers.map(marker => editingMarker === marker.id
+            ? h('form', { key: marker.id, className: 'vls-options-row', onSubmit: event => {
+              event.preventDefault();
+              editMarker({ kind: 'rename', id: marker.id, label: event.currentTarget.elements.label.value });
+            } },
+              h('input', { name: 'label', className: 'vls-input', autoFocus: true, maxLength: 80,
+                defaultValue: marker.label, 'aria-label': t('history.markers') }),
+              h('button', { type: 'submit', className: 'vls-mini', disabled: !!busy }, t('history.save')),
+              h('button', { type: 'button', className: 'vls-mini', onClick: () => setEditingMarker(null) }, t('studio.cancel')))
+            : h('div', { key: marker.id, className: 'vls-options-row' },
+              h('button', { type: 'button', className: 'vls-mini vls-seek', disabled: !item.audioUrl,
+                onClick: () => seek(marker.seconds) }, formatTime(marker.seconds), marker.label && ' · ' + marker.label),
+              h('button', { type: 'button', className: 'vls-mini', disabled: !!busy,
+                onClick: () => setEditingMarker(marker.id) }, t('history.rename')),
+              h('button', { type: 'button', className: 'vls-mini', disabled: !!busy, onClick: () => {
+                if (window.confirm(t('history.removeMarker'))) editMarker({ kind: 'remove', id: marker.id });
+              } }, t('studio.delete')))),
+        ) : null,
+        item.audioUrl && !active && playerVisible ? h('div', { className: 'vls-options-row' },
+          h('label', { className: 'vls-lang' }, t('history.speed'),
+            h('select', { className: 'vl-select', value: speed, onChange: event => {
+              const next = Number(event.target.value);
+              audioRef.current.defaultPlaybackRate = audioRef.current.playbackRate = next;
+              setSpeed(next);
+            } }, [0.75, 1, 1.25, 1.5, 2].map(rate => h('option', { key: rate, value: rate }, rate + '×')))),
+          hasDetails ? h('label', { className: 'vls-lang' },
+            h('input', { type: 'checkbox', checked: follow, onChange: e => setFollow(e.target.checked) }),
+            t('history.follow')) : null,
+        ) : null,
         item.audioUrl && !active ? h('audio', { className: 'vls-audio', hidden: !playerVisible, controls: true, preload: 'none',
           src: item.audioUrl, ref: audioRef,
+          onRateChange: event => setSpeed(event.currentTarget.playbackRate),
           onTimeUpdate: (event) => syncPlayback(event.currentTarget),
           onSeeking: (event) => syncPlayback(event.currentTarget),
           onPlay: (event) => { setPlaying(true); syncPlayback(event.currentTarget); },
@@ -5041,7 +5284,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                   : null,
                 h('div', { className: 'vls-segment-text' },
                   part.state === 'ready'
-                    ? h('span', { 'data-vls-transcript': true }, highlighted(part.correction ?? part.text, shownQuery) || t('history.emptySegment'))
+                    ? h('span', { ...seekText(part.start), 'data-vls-transcript': true }, highlighted(part.correction ?? part.text, shownQuery) || t('history.emptySegment'))
                     : part.error || '',
                   part.correction !== undefined ? h('details', { 'data-search-source': 'original', tabIndex: -1 },
                     h('summary', null, t('history.original')),
@@ -5193,7 +5436,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             h('button', { type: 'button', className: 'vl-btn', autoFocus: true,
               onClick: () => dialog.current?.close() }, t('studio.close')),
           ),
-          ...['microphone', 'system', 'import'].map((topic) => h('section', { key: topic },
+          ...['microphone', 'system', 'controls', 'import'].map((topic) => h('section', { key: topic },
             h('h3', null, t(`help.${topic}`)),
             h('p', null, t(`help.${topic}Text`)),
           )),
@@ -5423,7 +5666,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       const recordAction = t(recording ? 'studio.stop' : requesting ? 'studio.cancel' :
         studioSource === 'system' ? 'record.system' : 'record.mic');
       const statusText = recording
-        ? t(`record.${state.captureSignal}`, { source: sourceName })
+        ? t(state.paused ? 'record.paused' : `record.${state.captureSignal}`, { source: sourceName })
         : requesting
           ? t(studioSource === 'system' ? 'system.requesting' : 'phase.requesting')
           : finishing
@@ -5767,6 +6010,13 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 h(Icon, { name: recording ? 'stop' : requesting ? 'close' : studioSource === 'system' ? 'computer' : 'mic', size: 19 }),
                 recordAction,
               ),
+              recording ? h('div', { className: 'vls-item-actions' },
+                h('button', { type: 'button', className: 'vl-btn', disabled: state.changingPause,
+                  onClick: () => void togglePause() }, t(state.paused ? 'record.resume' : 'record.pause')),
+                engine.run?.id ? h('button', { type: 'button', className: 'vl-btn',
+                  disabled: state.paused || state.changingPause || state.marking, onClick: () => void markMoment() },
+                  t('record.mark'), state.markerCount ? ' · ' + state.markerCount : '') : null,
+              ) : null,
               h(
                 'div',
                 { className: 'vls-rec-main' },
@@ -5775,7 +6025,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                   'div',
                   { className: 'vls-rec-state' },
                   recording
-                    ? h('span', { className: 'vl-pulse' })
+                    ? (state.paused ? null : h('span', { className: 'vl-pulse' }))
                     : requesting || finishing
                       ? h('span', { className: 'vl-spin' })
                       : null,
@@ -5785,7 +6035,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               h(
                 'div',
                 { className: 'vls-rec-side' },
-                recording ? h(Waveform, { level: state.level, phase: state.elapsed }) : null,
+                recording && !state.paused ? h(Waveform, { level: state.level, phase: state.elapsed }) : null,
                 h(
                   'span',
                   { className: 'vls-lang' },
@@ -5794,6 +6044,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
                 ),
               ),
             ),
+            recording && state.deviceNotice ? h('p', { className: 'vl-note', role: 'status' }, state.deviceNotice) : null,
+            state.markerError ? h('p', { className: 'vls-error', role: 'status' }, state.markerError) : null,
             h('div', { className: 'vls-options-row' },
               h('label', { className: 'vls-lang' }, t('caption.label'),
                 h('select', { className: 'vl-select', value: state.captionMode, onChange: (event) => {
@@ -5833,7 +6085,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
               state.meetingJob.active ? h('button', { type: 'button', className: 'vls-mini',
                 onClick: () => engine.meetingAbort?.abort() }, t('studio.cancel')) : null,
               ['downloadFailed', 'integrity'].includes(state.meetingJob.phase) ? h(React.Fragment, null,
-                h('a', { className: 'vls-mini', href: SPEAKER_MODEL_URL,
+                h('a', { className: 'vls-mini', href: SPEAKER_MODEL_URL.replace('https://huggingface.co/', 'https://hf-mirror.com/'),
                   target: '_blank', rel: 'noopener noreferrer' }, t('meeting.getModel')),
                 h('input', { type: 'file', accept: '.onnx', hidden: true, ref: meetingModelPicker,
                   onChange: (event) => {
@@ -6038,7 +6290,8 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
 
       function collect(session, state) {
         const original = state.captionOriginal;
-        if (original && session.lastOriginal !== original) {
+        const first = engine.run?.captionStart ?? 0;
+        if (original && session.lastOriginal !== original && !(original.segment < first)) {
           session.lastOriginal = original;
           clearTimeout(session.closeTimer);
           session.closeTimer = undefined;
@@ -6054,14 +6307,14 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
             queueSlice(session, session.legacyId++, lines);
           }
         }
-        if (!session.closing && state.partialText && Number.isInteger(state.partialSegment) &&
+        if (!session.closing && state.partialText && Number.isInteger(state.partialSegment) && state.partialSegment >= first &&
             (session.partial !== state.partialText || session.partialId !== state.partialSegment)) {
           session.partial = state.partialText;
           session.partialId = state.partialSegment;
           queueSlice(session, state.partialSegment, sentences(state.partialText), state.partialStarted);
         }
         const translation = state.captionTranslation;
-        if (!translation || session.translation === translation) return;
+        if (!translation || session.translation === translation || translation.segment < first) return;
         session.translation = translation;
         if (!state.translate || state.captionMode === 'original' ||
             (translation.target && translation.target !== state.targetLanguage)) return;
@@ -6131,7 +6384,7 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         const state = store.get();
         const finishing = ['finishing', 'result'].includes(state.phase);
         if (current && current.generation !== engine.generation) stop();
-        if (state.captionMode === 'off' || (state.phase !== 'recording' && !finishing)) { stop(); return; }
+        if (state.paused || state.captionMode === 'off' || (state.phase !== 'recording' && !finishing)) { stop(); return; }
         if (!current) {
           if (finishing) return;
           const session = { id: crypto.randomUUID(), controller: new AbortController(),
@@ -6219,7 +6472,11 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
       open.type = 'button';
       open.className = 'vl-btn';
       open.addEventListener('click', openStudio);
-      banner.append(dot, label, elapsed, stop, open);
+      const pause = document.createElement('button');
+      pause.type = 'button';
+      pause.className = 'vl-btn';
+      pause.addEventListener('click', () => void togglePause());
+      banner.append(dot, label, elapsed, stop, open, pause);
       document.body.append(banner);
 
       const update = () => {
@@ -6227,10 +6484,15 @@ registerProcessor('voice-live-capture', VoiceLiveCapture);
         const recording = state.phase === 'recording';
         const finishing = state.phase === 'finishing';
         const result = state.phase === 'result' && (state.surface === 'composer' || state.archiveStage === 'failed' || state.savedNotice);
-        const text = recording ? (engine.run?.source === 'system' ? translate('system.computer') + ' · ' : '') + translate('recording.live')
+        const text = recording ? (engine.run?.source === 'system' ? translate('system.computer') + ' · ' : '') + translate(state.paused ? 'record.paused' : 'recording.live')
           : finishing || result ? stopFeedback(state, translate) : state.savedNotice;
         banner.hidden = !(recording || finishing || result || state.savedNotice);
-        dot.hidden = elapsed.hidden = stop.hidden = !recording;
+        dot.hidden = !recording || state.paused;
+        elapsed.hidden = stop.hidden = !recording;
+        pause.hidden = !recording || state.surface !== 'studio';
+        pause.disabled = state.changingPause;
+        const pauseLabel = translate(state.paused ? 'record.resume' : 'record.pause');
+        if (pause.textContent !== pauseLabel) pause.textContent = pauseLabel;
         open.hidden = !(finishing || result);
         if (label.textContent !== text) label.textContent = text;
         if (recording) {

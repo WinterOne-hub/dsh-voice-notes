@@ -46,7 +46,12 @@ const PROXY_HEADERS = [
   'x-forwarded-port', 'x-forwarded-prefix', 'x-real-ip', 'via',
 ];
 
-/** Services this plugin needs before it can serve requests. */
+const LOCAL_ASR = 'sensevoice-local';
+function isLocalAsr(provider) {
+  return provider?.id === LOCAL_ASR &&
+    (provider.location == null || provider.location === 'host-local' || provider.location === 'local');
+}
+
 export const inject = ['webServer', 'speechToText', 'connection', 'profileContext'];
 
 class HttpError extends Error {
@@ -375,6 +380,17 @@ async function registerRoutes(ctx, config) {
   }
   const speech = ctx.get('speechToText');
   if (!speech) throw new Error('voice-live requires the speechToText service');
+  // Harness 0.4 can select a cloud provider automatically. Pin each request
+  // without changing the user's global choice. Older hosts may omit location.
+  function localSpec(audio, language) {
+    const snapshot = speech.snapshot();
+    if (!snapshot.providers.some(isLocalAsr)) throw new HttpError(503, '本机 SenseVoice 不可用');
+    const spec = speech.resolve({ providerId: LOCAL_ASR, audio: new Uint8Array(audio), language });
+    const resolved = spec.provider?.info ?? { id: spec.providerId ?? snapshot.selection?.providerId };
+    if (!isLocalAsr(resolved)) throw new HttpError(503, '无法确认本机语音服务');
+    return spec;
+  }
+
   const dataRoot = config?.dataRoot
     ? resolve(String(config.dataRoot))
     : join(homedir(), '.dsh', 'voice-live');
@@ -450,8 +466,8 @@ async function registerRoutes(ctx, config) {
       200,
       {
         ok: true,
-        providers: snapshot.providers.map(providerView),
-        selection: snapshot.selection,
+        providers: snapshot.providers.filter(isLocalAsr).map(providerView),
+        selection: { providerId: LOCAL_ASR, language: snapshot.selection?.language },
         model: translationModel(ctx) ?? null,
         limits: {
           maxAudioBytes: MAX_AUDIO_BYTES,
@@ -468,8 +484,7 @@ async function registerRoutes(ctx, config) {
     const body = await readJson(req);
     const providerId = typeof body.providerId === 'string' ? body.providerId.trim() : '';
     if (!providerId) throw new HttpError(400, '缺少 providerId');
-    const known = speech.snapshot().providers.some((provider) => provider.id === providerId);
-    if (!known) throw new HttpError(404, `没有名为 ${providerId} 的语音模型`);
+    if (providerId !== LOCAL_ASR || !speech.snapshot().providers.some(isLocalAsr)) throw new HttpError(404, '本机 SenseVoice 不可用');
     const downloadSource =
       typeof body.downloadSource === 'string' && body.downloadSource.trim() !== ''
         ? body.downloadSource.trim()
@@ -483,6 +498,7 @@ async function registerRoutes(ctx, config) {
     const body = await readJson(req);
     const providerId = typeof body.providerId === 'string' ? body.providerId.trim() : '';
     if (!providerId) throw new HttpError(400, '缺少 providerId');
+    if (providerId !== LOCAL_ASR) throw new HttpError(404, '未知的语音模型');
     await speech.cancelPreparation(providerId);
     writeJson(res, 200, { ok: true }, method);
   });
@@ -504,7 +520,7 @@ async function registerRoutes(ctx, config) {
       if (!res.writableEnded) controller.abort(new Error('客户端已断开'));
     });
     try {
-      const spec = speech.resolve({ audio: new Uint8Array(canonical), language });
+      const spec = localSpec(canonical, language);
       const result = await speech.transcribe(spec, controller.signal);
       writeJson(
         res,
@@ -570,7 +586,7 @@ async function registerRoutes(ctx, config) {
       const timer = setTimeout(() => controller.abort(new Error('识别超时')), TRANSCRIBE_TIMEOUT_MS);
       let outcome;
       try {
-        const spec = speech.resolve({ audio: new Uint8Array(canonical), language: meta.language });
+        const spec = localSpec(canonical, meta.language);
         const result = await speech.transcribe(spec, controller.signal);
         outcome = { state: 'ready', text: String(result?.text ?? '').trim() };
       } catch (error) {
@@ -660,7 +676,7 @@ async function registerRoutes(ctx, config) {
         if (length >= PCM_RATE / 10) {
           const wave = canonicalWave(Buffer.from(result.pcm), row.startFrame * 2, length);
           try {
-            const spec = speech.resolve({ audio: new Uint8Array(wave), language: meta.language || 'auto' });
+            const spec = localSpec(wave, meta.language || 'auto');
             const outcome = await within(speechWork, () => speech.transcribe(spec,
               AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)])));
             text = String(outcome?.text ?? '').trim().slice(0, 20_000);
@@ -797,6 +813,15 @@ async function registerRoutes(ctx, config) {
   });
 
   async function handleRecording(req, res, method, url, rest, id) {
+    if (rest.length === 2 && rest[1] === 'heartbeat' && method === 'POST') {
+      await readJson(req, 256);
+      await recordings.heartbeat(id);
+      return writeJson(res, 200, { ok: true }, method);
+    }
+    if (rest.length === 2 && rest[1] === 'markers' && method === 'PATCH') {
+      const meta = await recordings.editMarker(id, await readJson(req, 1024));
+      return writeJson(res, 200, { ok: true, markers: meta.markers }, method);
+    }
     if (rest.length === 2 && rest[1] === 'resume' && method === 'POST') {
       await readJson(req, 256);
       const recording = await recordings.resumeImport(id);
@@ -1312,6 +1337,10 @@ async function registerRoutes(ctx, config) {
     if (!match) throw new HttpError(404, '录制会话不存在');
     if (match[2] && method === 'GET') return systemAudio.stream(match[1], res);
     if (!match[2] && method === 'GET') return writeJson(res, 200, { ok: true, ...systemAudio.snapshot(match[1]) }, method);
+    if (!match[2] && method === 'PATCH') {
+      const { paused } = await readJson(req, 256);
+      return writeJson(res, 200, { ok: true, ...systemAudio.setPaused(match[1], paused) }, method);
+    }
     if (!match[2] && method === 'DELETE') return writeJson(res, 200, { ok: true, ...await systemAudio.stop(match[1]) }, method);
     throw new HttpError(405, '不支持此操作');
   });
